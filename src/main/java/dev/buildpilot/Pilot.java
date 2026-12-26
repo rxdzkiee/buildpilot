@@ -163,7 +163,7 @@ public final class Pilot {
         } else {
             mc.gameMode.continueDestroyBlock(target.pos(), face);
         }
-        player.swing(InteractionHand.MAIN_HAND);
+        player.swing(InteractionHand.MAIN_HAND, player.getMainHandItem().getAttackAnimation(), true);
     }
 
     private static boolean usable(ItemStack s) {
