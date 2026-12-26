@@ -65,6 +65,41 @@ final class BuildPrint {
         return (String) call(P, "expectedIn", new Class<?>[]{int.class, int.class, int.class, int.class}, id, x, y, z);
     }
 
+    private static boolean layersMissing;
+
+    /** True if this BuildPrint is too old to report its layer view (added in 0.1.41). */
+    static boolean layersUnsupported() { return layersMissing; }
+
+    /** The shown layers, or null when the layer view is off. */
+    static Layers.Range layers(int id) {
+        if (layersMissing) return null;
+        Object r;
+        try {
+            r = call(P, "layers", new Class<?>[]{int.class}, id);
+        } catch (IllegalStateException e) {
+            if (!(e.getCause() instanceof NoSuchMethodException)) throw e;
+            layersMissing = true;
+            return null;
+        }
+        if (r == null || !Boolean.TRUE.equals(part(r, "on"))) return null;
+        char axis = String.valueOf(part(r, "axis")).charAt(0);
+        int[] box = bounds(id);
+        // from and to are counted from the build's low side.
+        int low = box[axis == 'x' ? 0 : axis == 'z' ? 2 : 1];
+        return new Layers.Range(axis, low + ((Number) part(r, "from")).intValue(),
+                low + ((Number) part(r, "to")).intValue());
+    }
+
+    /** One value of the result, whether BuildPrint returns a map or a record. */
+    private static Object part(Object result, String name) {
+        if (result instanceof Map<?, ?> map) return map.get(name);
+        try {
+            return result.getClass().getMethod(name).invoke(result);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("BuildPrint layer view has no " + name, e);
+        }
+    }
+
     static boolean allows(String feature) {
         return (Boolean) call("BuildprintRules", "allows", new Class<?>[]{String.class}, feature);
     }

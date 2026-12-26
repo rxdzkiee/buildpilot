@@ -1,11 +1,11 @@
 package dev.buildpilot;
 
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -17,76 +17,11 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import java.util.*;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Predicate;
 
 public final class Pilot {
-    private record Target(int id, BlockPos pos, boolean dig) {}
-    private record ScanRegion(int id, int minX, int maxX, int minY, int maxY, int minZ, int maxZ) {}
-
-    /** Persistent schematic scan cursor; block checks are spread over multiple client ticks. */
-    private static final class ScanState {
-        final String dimension;
-        final BlockPos center;
-        final List<ScanRegion> regions = new ArrayList<>();
-        long totalCells;
-        long scannedCells;
-        int regionIndex;
-        int x, y, z;
-        final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
-        Target best;
-        double bestScore = Double.POSITIVE_INFINITY;
-        Item lacking;
-
-        ScanState(Minecraft mc, BlockPos center) {
-            this.center = center.immutable();
-            this.dimension = mc.level.dimension().identifier().toString();
-            for (int id : BuildPrint.ids()) {
-                if (!dimension.equals(BuildPrint.dimension(id))) continue;
-                int[] b = BuildPrint.bounds(id);
-                if (b == null || b.length < 6) continue;
-                int minX = Math.max(b[0], center.getX() - CONFIG.searchWide);
-                int maxX = Math.min(b[3], center.getX() + CONFIG.searchWide);
-                int minY = Math.max(b[1], center.getY() - CONFIG.searchHigh);
-                int maxY = Math.min(b[4], center.getY() + CONFIG.searchHigh);
-                int minZ = Math.max(b[2], center.getZ() - CONFIG.searchWide);
-                int maxZ = Math.min(b[5], center.getZ() + CONFIG.searchWide);
-                if (minX > maxX || minY > maxY || minZ > maxZ) continue;
-                regions.add(new ScanRegion(id, minX, maxX, minY, maxY, minZ, maxZ));
-                totalCells += (long) (maxX - minX + 1) * (maxY - minY + 1) * (maxZ - minZ + 1);
-            }
-            selectRegion();
-        }
-
-        private void selectRegion() {
-            if (regionIndex >= regions.size()) return;
-            ScanRegion r = regions.get(regionIndex);
-            x = r.minX();
-            y = r.minY();
-            z = r.minZ();
-        }
-
-        boolean hasCell() { return regionIndex < regions.size(); }
-
-        ScanRegion region() { return regions.get(regionIndex); }
-
-        void advance() {
-            ScanRegion r = region();
-            if (z < r.maxZ()) {
-                z++;
-            } else if (y < r.maxY()) {
-                z = r.minZ();
-                y++;
-            } else if (x < r.maxX()) {
-                z = r.minZ();
-                y = r.minY();
-                x++;
-            } else {
-                regionIndex++;
-                selectRegion();
-            }
-            scannedCells++;
-        }
-    }
+    record Target(int id, BlockPos pos, boolean dig) {}
 
     static final Config CONFIG = Config.load();
     static String status = "Idle";
@@ -99,11 +34,17 @@ public final class Pilot {
     private static BlockPos lastWorked;
     private static Deque<PathFinder.Step> path;
     private static PathFinder.Search pathSearch;
-    private static ScanState scan;
-    private static int workTicks, stuckTicks;
-    private static final int PATH_NODES_PER_TICK = 128;
-    private static final int SCAN_MAX_CELLS_PER_TICK = 768;
-    private static final long SCAN_TIME_BUDGET_NANOS = 1_500_000L;
+    private static Planner planner;
+    /** True while looking over the whole search range, after finding nothing close by. */
+    private static boolean farScan;
+    private static int workTicks, replans, barTicks;
+    /** The target's block when it was chosen, to tell real progress from a target that just lapsed. */
+    private static BlockState targetBefore;
+    private static Item lacking;
+    /** Blocks that should be broken but are protected (water, lava, containers, underfoot). */
+    private static final Set<BlockPos> protectedBlocks = new HashSet<>();
+    /** Missing blocks with no neighbour to click against. */
+    private static final Set<BlockPos> unsupported = new HashSet<>();
     private static Vec3 lastPos = Vec3.ZERO;
     private static final Set<BlockPos> skipped = new HashSet<>();
     private static final Set<BlockPos> redone = new HashSet<>();
@@ -131,6 +72,7 @@ public final class Pilot {
     static void start() {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null) return;
+        if (running) { Chat.send("Already running.", ChatFormatting.YELLOW, Chat.stop(), Chat.status()); return; }
         if (mc.player.hasInfiniteMaterials() || mc.player.isSpectator()) { say("Survival mode only."); return; }
         skipped.clear();
         redone.clear();
@@ -150,18 +92,48 @@ public final class Pilot {
         lastWorked = null;
         path = null;
         pathSearch = null;
-        scan = null;
+        planner = null;
+        farScan = false;
+        barTicks = 0;
+        protectedBlocks.clear();
         world = mc.level;
         startedWithTool = hasTool(mc.player);
+        Layers.refresh();
         running = true;
         status = "Running";
-        say("Started. Open any menu to pause.");
+        Chat.send("Started. Open any menu to pause.", ChatFormatting.GREEN, Chat.stop(), Chat.status(), Chat.menu());
+        announceLayers();
+        if (!CONFIG.breaking) Chat.send("Breaking is OFF, so no blocks will be broken.", ChatFormatting.YELLOW, Chat.menu());
+    }
+
+    private static void announceLayers() {
+        if (Layers.any()) Chat.send("Layer view on: working only in " + Layers.describe(), ChatFormatting.AQUA);
+        else if (BuildPrint.layersUnsupported()) {
+            Chat.send("Update BuildPrint to 0.1.41 or newer for layer support.", ChatFormatting.YELLOW);
+        }
+    }
+
+    /** Drops all plans when the player changes the layer view. */
+    private static void followLayers() {
+        if (!Layers.refresh()) return;
+        planner = null;
+        farScan = false;
+        target = null;
+        lastWorked = null;
+        skipped.clear();
+        release();
+        BuildPrint.setPrinter(false);
+        // Go back down temporary blocks before looking at the new layers.
+        retreating = !trail.isEmpty();
+        resume();
+        if (Layers.any()) announceLayers();
+        else Chat.send("Layer view off: working on the whole build.", ChatFormatting.AQUA);
     }
 
     static void stop(String reason) {
         if (!running) return;
         running = false;
-        scan = null;
+        planner = null;
         pathSearch = null;
         Backpack.reset(Minecraft.getInstance());
         Defense.reset();
@@ -170,13 +142,26 @@ public final class Pilot {
         status = "Stopped: " + reason;
         release();
         try { BuildPrint.setPrinter(false); } catch (RuntimeException e) { System.err.println("[BuildPilot] " + e); }
-        say(status);
+        Chat.bar(status, ChatFormatting.RED);
+        Chat.send(status, reason.startsWith("finished") ? ChatFormatting.GREEN : ChatFormatting.RED, Chat.start(), Chat.menu());
         if (!trail.isEmpty()) say("Some temporary blocks are still placed.");
     }
 
     static void say(String text) {
-        LocalPlayer p = Minecraft.getInstance().player;
-        if (p != null) p.sendSystemMessage(Component.literal("[BuildPilot] " + text));
+        Chat.send(text, ChatFormatting.YELLOW);
+    }
+
+    static void report() {
+        if (running) Chat.send(status + " (" + done + " changes, " + skipped.size() + " skipped)",
+                ChatFormatting.AQUA, Chat.stop(), Chat.menu());
+        else Chat.send(status, ChatFormatting.GRAY, Chat.start(), Chat.menu());
+    }
+
+    private static void showBar() {
+        if (!running || ++barTicks % 10 != 0) return;
+        ChatFormatting color = status.startsWith("Breaking") ? ChatFormatting.RED
+                : status.startsWith("Placing") ? ChatFormatting.GREEN : ChatFormatting.AQUA;
+        Chat.bar(status + " | " + done + " done" + (Layers.any() ? " | " + Layers.describe() : ""), color);
     }
 
     static void release() {
@@ -213,6 +198,7 @@ public final class Pilot {
         if (!running) return;
         try {
             run(mc);
+            showBar();
         } catch (RuntimeException e) {
             e.printStackTrace();
             stop("error, see the game log (" + e.getMessage() + ")");
@@ -223,6 +209,7 @@ public final class Pilot {
         LocalPlayer player = mc.player;
         if (player == null || mc.level == null || mc.gameMode == null || mc.level != world) { stop("left the world"); return; }
         if (!player.isAlive()) { stop("you died"); return; }
+        followLayers();
         if (Restock.active() && Restock.tick(mc, player)) return;
         if (Eat.tick(mc, player)) return;
         // Before the food and health stops: stopping in the middle of a fight would leave you undefended.
@@ -265,12 +252,12 @@ public final class Pilot {
         if (target != null && !stillNeeded(mc, target)) {
             release();
             pathSearch = null;
-            scan = null;
             if (target.id() < 0 && mc.level.getBlockState(target.pos()).canBeReplaced()) forget(mc, target.pos());
             lastWorked = target.pos();
+            if (mc.level.getBlockState(target.pos()) != targetBefore) done++;
+            if (planner != null) planner.refresh(mc, target.id(), target.pos());
             target = null;
-            done++;
-            pause = 1;
+            pause = CONFIG.natural ? 2 + ThreadLocalRandom.current().nextInt(4) : 1;
         }
         if (clickCooldown > 0) clickCooldown--;
         if (retreating) {
@@ -283,8 +270,9 @@ public final class Pilot {
             path = null;
             pathSearch = null;
             workTicks = 0;
-            stuckTicks = 0;
+            replans = 0;
             if (target == null) return;
+            targetBefore = mc.level.getBlockState(target.pos());
             BlockPos at = target.pos();
             if (target.dig() && target.id() >= 0 && "WRONG_STATE".equals(BuildPrint.status(target.id(), at.getX(), at.getY(), at.getZ()))) {
                 redone.add(at);
@@ -296,7 +284,7 @@ public final class Pilot {
         if (!trail.isEmpty() && !PathFinder.standable(mc.level, feet)) feet = trail.peekLast().from();
         if (path == null) {
             if (pathSearch == null || !pathSearch.startedAt(feet)) pathSearch = findPath(mc, player, feet);
-            if (!pathSearch.advance(PATH_NODES_PER_TICK)) {
+            if (!advancePath()) {
                 status = "Finding path...";
                 return;
             }
@@ -325,6 +313,15 @@ public final class Pilot {
         }
     }
 
+    /** Searches for a short, bounded slice of this tick. */
+    private static boolean advancePath() {
+        int max = CONFIG.lowEnd ? 128 : 256;
+        long deadline = System.nanoTime() + (CONFIG.lowEnd ? 1_500_000L : 2_500_000L);
+        boolean finished = false;
+        for (int n = 0; n < max && !finished && System.nanoTime() < deadline; n += 16) finished = pathSearch.advance(16);
+        return finished;
+    }
+
     /** A route to a spot from which the wanted face can actually be seen. */
     private static PathFinder.Search findPath(Minecraft mc, LocalPlayer player, BlockPos feet) {
         BlockPos t = target.pos();
@@ -334,7 +331,9 @@ public final class Pilot {
         Predicate<BlockPos> goal = p -> {
             if (!PathFinder.inReach(p, t) || p.equals(t) || p.above().equals(t) || p.below().equals(t)) return false;
             if (!byEye) return true;
-            Vec3 eye = new Vec3(p.getX() + 0.5, p.getY() + 1.62, p.getZ() + 0.5);
+            // Where we already stand, test the real eye position, or an unseen block is retried forever.
+            Vec3 eye = p.equals(feet) ? player.getEyePosition()
+                    : new Vec3(p.getX() + 0.5, p.getY() + 1.62, p.getZ() + 0.5);
             return (dig ? Faces.toBreak(mc.level, player, eye, t)
                     : Faces.toPlace(mc.level, player, eye, t, want)) != null;
         };
@@ -454,7 +453,7 @@ public final class Pilot {
         BlockHitResult hit = Faces.crosshair(player);
         if (clickCooldown > 0 || !Faces.on(hit, new Faces.Spot(step.support(), step.face(), hit.getLocation()))) return;
         Input.tap(mc.options.keyUse);
-        clickCooldown = 5;
+        clickCooldown = clickDelay();
         placing = step;
         placingTicks = 10;
     }
@@ -546,10 +545,16 @@ public final class Pilot {
     private static void work(Minecraft mc, LocalPlayer player) {
         BlockPos pos = target.pos();
         status = (target.dig() ? "Breaking " : "Placing ") + pos.getX() + ", " + pos.getY() + ", " + pos.getZ();
-        if (++workTicks > (target.dig() ? 600 : 120)) { skip(); return; }
-        if (Vec3.atCenterOf(pos).distanceTo(player.getEyePosition()) > 5.0) { path = null; return; }
+        if (++workTicks > (digging ? 1200 : target.dig() ? 200 : 120)) { skip(); return; }
+        if (Vec3.atCenterOf(pos).distanceTo(player.getEyePosition()) > 5.0) { replan(); return; }
         if (target.dig()) breakBlock(mc, player, pos, true);
         else place(mc, player, pos);
+    }
+
+    /** Looks for another spot to work from, but not endlessly. */
+    private static void replan() {
+        if (++replans > 3) skip();
+        else path = null;
     }
 
     private static void breakBlock(Minecraft mc, LocalPlayer player, BlockPos pos, boolean needTool) {
@@ -559,7 +564,12 @@ public final class Pilot {
         // Keep looking where we are while the block is still under the crosshair.
         if (!aimed || !digging) {
             Faces.Spot spot = Faces.toBreak(mc.level, player, player.getEyePosition(), pos);
-            if (spot == null) { release(); path = null; return; }
+            if (spot == null) {
+                release();
+                if (needTool) replan();
+                else path = null;
+                return;
+            }
             mc.options.keyUp.setDown(false);
             Head.lookAt(player, spot.point());
         }
@@ -586,7 +596,7 @@ public final class Pilot {
         }
         BuildPrint.setPrinter(false);
         Faces.Spot spot = Faces.toPlace(mc.level, player, player.getEyePosition(), pos, want);
-        if (spot == null) { path = null; return; }
+        if (spot == null) { replan(); return; }
         Head.lookAt(player, spot.point());
 
         BlockHitResult hit = Faces.crosshair(player);
@@ -608,7 +618,11 @@ public final class Pilot {
         if (ready == WAIT) return;
         Input.tap(mc.options.keyUse);
         // If the block did not appear, try again after a moment; the next tick checks the result.
-        clickCooldown = 5;
+        clickCooldown = clickDelay();
+    }
+
+    private static int clickDelay() {
+        return CONFIG.natural ? 4 + ThreadLocalRandom.current().nextInt(3) : 5;
     }
 
     static boolean usable(ItemStack s) {
@@ -730,90 +744,97 @@ public final class Pilot {
         return "MISSING".equals(s) && has(mc.player, itemFor(BuildPrint.expected(t.id(), p.getX(), p.getY(), p.getZ())));
     }
 
-    /** Selects a nearby task without doing the whole schematic scan in a single client tick. */
-    private static Target nextTarget(Minecraft mc) {
-        LocalPlayer player = mc.player;
-        BlockPos center = player.blockPosition();
-        String dimension = mc.level.dimension().identifier().toString();
-        if (scan == null || !scan.center.equals(center) || !scan.dimension.equals(dimension)) {
-            scan = new ScanState(mc, center);
-        }
-
-        long deadline = System.nanoTime() + SCAN_TIME_BUDGET_NANOS;
-        int processed = 0;
-        while (scan.hasCell() && processed < SCAN_MAX_CELLS_PER_TICK && System.nanoTime() < deadline) {
-            ScanRegion region = scan.region();
-            int id = region.id();
-            int x = scan.x;
-            int y = scan.y;
-            int z = scan.z;
-            scan.advance();
-            processed++;
-
-            BlockPos pos = scan.cursor.set(x, y, z);
-            if (isReserved(pos)) continue;
-
-            String state = BuildPrint.status(id, x, y, z);
-            boolean turned = !redone.contains(pos) && wrongWay(mc, id, pos, state);
-            boolean wrongBlock = "WRONG_BLOCK".equals(state);
-            boolean extra = "EXTRA".equals(state);
-            boolean dig = turned || CONFIG.breaking && (wrongBlock || extra);
-            boolean place = CONFIG.build && "MISSING".equals(state);
-            if (!dig && !place) continue;
-            if (dig && !safeToDig(mc, pos)) continue;
-
-            String expected = null;
-            if (place) {
-                expected = BuildPrint.expected(id, x, y, z);
-                Item item = itemFor(expected);
-                if (item == Items.AIR) continue;
-                if (!has(player, item)) {
-                    if (scan.lacking == null) scan.lacking = item;
-                    continue;
-                }
-                if (CONFIG.handPlace && Faces.byHand(expected) && !hasSupport(mc, pos)) continue;
-            }
-
-            // Correct wrong blocks first, fill nearby missing cells next, and leave
-            // unrelated EXTRA cleanup until the active build work is mostly done.
-            double actionPriority = turned || wrongBlock ? 0.0 : place ? 5.0 : 13.0;
-            double playerDistance = Math.sqrt(pos.distSqr(center));
-            double continuityDistance = lastWorked == null
-                    ? 0.0
-                    : Math.sqrt(pos.distSqr(lastWorked));
-            double buildUpPenalty = place ? Math.max(0, y - center.getY()) * 1.25 : 0.0;
-            double score = actionPriority + playerDistance
-                    + continuityDistance * 0.40 + buildUpPenalty;
-
-            if (isBetterTarget(score, pos, id, scan.bestScore, scan.best)) {
-                scan.bestScore = score;
-                // Keep the target immutable; the scan cursor is reused next tick.
-                scan.best = new Target(id, pos.immutable(), dig);
-            }
-        }
-
-        if (scan.hasCell()) {
-            long percent = scan.totalCells == 0 ? 99 : Math.min(99, scan.scannedCells * 100 / scan.totalCells);
-            status = "Scanning build: " + percent + "%";
+    /** What to do at pos, or null if nothing can or should be done there. */
+    static Target evaluate(Minecraft mc, int id, BlockPos pos) {
+        if (isReserved(pos) || !Layers.allows(id, pos)) return null;
+        int x = pos.getX(), y = pos.getY(), z = pos.getZ();
+        String state = BuildPrint.status(id, x, y, z);
+        boolean turned = !redone.contains(pos) && wrongWay(mc, id, pos, state);
+        boolean dig = turned || CONFIG.breaking && ("WRONG_BLOCK".equals(state) || "EXTRA".equals(state));
+        boolean place = CONFIG.build && "MISSING".equals(state);
+        if (!dig && !place) return null;
+        if (dig && !safeToDig(mc, pos)) {
+            protectedBlocks.add(pos.immutable());
             return null;
         }
+        if (!dig) {
+            String expected = BuildPrint.expected(id, x, y, z);
+            Item item = itemFor(expected);
+            if (item == Items.AIR) return null;
+            if (!has(mc.player, item)) {
+                lacking = item;
+                return null;
+            }
+            if (CONFIG.handPlace && Faces.byHand(expected) && !hasSupport(mc, pos)) {
+                unsupported.add(pos.immutable());
+                return null;
+            }
+        }
+        return new Target(id, pos.immutable(), dig);
+    }
 
-        ScanState completed = scan;
-        scan = null;
-        Target best = completed.best;
-        if (best == null && trail.isEmpty() && CONFIG.breaking) best = leftover(mc, center);
-        if (best == null && !trail.isEmpty()) {
+    /** Takes the next block from the queue, scanning only when the queue needs refilling. */
+    private static Target nextTarget(Minecraft mc) {
+        BlockPos center = mc.player.blockPosition();
+        if (planner != null && planner.stale(mc, center)) planner = null;
+        if (planner == null) {
+            protectedBlocks.clear();
+            unsupported.clear();
+            lacking = null;
+            int wide = farScan ? CONFIG.searchWide : Math.min(CONFIG.searchWide, 12);
+            int high = farScan ? CONFIG.searchHigh : Math.min(CONFIG.searchHigh, 6);
+            planner = new Planner(mc, center, wide, high);
+        }
+        if (planner.scanning()) {
+            planner.scan(mc, center, lastWorked, CONFIG.lowEnd ? 512 : 2048, CONFIG.lowEnd ? 1_000_000L : 2_500_000L);
+            if (planner.scanning()) {
+                status = "Scanning build: " + planner.percent() + "%";
+                return null;
+            }
+        }
+        Target best = planner.next(mc, center, lastWorked);
+        if (best != null) {
+            farScan = false;
+            return best;
+        }
+        if (planner.hasQueued()) return null;
+        // The queue ran out after some work: look again close by.
+        if (planner.handedOut()) {
+            planner = null;
+            return null;
+        }
+        // Nothing close by: look further before giving up.
+        if (!farScan) {
+            farScan = true;
+            planner = null;
+            return null;
+        }
+        boolean noBuild = planner.empty();
+        planner = null;
+        farScan = false;
+        if (trail.isEmpty() && CONFIG.breaking) best = leftover(mc, center);
+        if (best != null) return best;
+        if (!trail.isEmpty()) {
             retreating = true;
-        } else if (best == null && !skipped.isEmpty() && done > doneAtRetry) {
+        } else if (!skipped.isEmpty() && done > doneAtRetry) {
             skipped.clear();
             doneAtRetry = done;
-        } else if (best == null) {
-            Item need = completed.lacking;
-            if (need != null && Restock.request(mc, item -> item.is(need))) return null;
-            if (completed.lacking != null) stop("no blocks left, need " + new ItemStack(completed.lacking).getHoverName().getString());
-            else stop("nothing reachable left nearby (" + skipped.size() + " skipped)");
+        } else if (lacking != null) {
+            Item need = lacking;
+            if (!Restock.request(mc, item -> item.is(need))) {
+                stop("no blocks left, need " + new ItemStack(need).getHoverName().getString());
+            }
+        } else if (noBuild) {
+            stop((Layers.any() ? "nothing in the shown layers is" : "no BuildPrint schematic") + " within range ("
+                    + CONFIG.searchWide + " wide, " + CONFIG.searchHigh + " high)");
+        } else if (skipped.isEmpty() && protectedBlocks.isEmpty() && unsupported.isEmpty()) {
+            stop("finished" + (Layers.any() ? " layers " + Layers.describe() : "") + ", " + done + " changes made");
+        } else {
+            stop("nothing else reachable (" + skipped.size() + " unreachable, " + protectedBlocks.size()
+                    + " left alone: next to fluid, containers or underfoot, "
+                    + unsupported.size() + " with nothing to click against)");
         }
-        return best;
+        return null;
     }
 
     private static boolean isReserved(BlockPos pos) {

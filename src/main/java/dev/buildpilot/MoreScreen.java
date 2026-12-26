@@ -29,7 +29,9 @@ public class MoreScreen extends Screen {
         button(4, 1, "Restock: " + onOff(c.restock), () -> c.restock = !c.restock);
         button(5, 0, "Mark looked-at chest", Restock::mark);
         button(5, 1, "Forget chests (" + c.chests.size() + ")", () -> c.chests.clear());
-        button(6, 0, "Back", this::onClose);
+        button(6, 0, "Low-end mode: " + onOff(c.lowEnd), () -> c.lowEnd = !c.lowEnd);
+        button(6, 1, "Natural pacing: " + onOff(c.natural), () -> c.natural = !c.natural);
+        button(7, 0, "Back", this::onClose);
     }
 
     private static String onOff(boolean on) { return on ? "ON" : "OFF"; }

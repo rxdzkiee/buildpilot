@@ -46,6 +46,11 @@ public class Config {
     public boolean enchantedGapples = false;
     public boolean foodFromInventory = true;
 
+    /** Smaller per-tick budgets for slow computers. */
+    public boolean lowEnd = true;
+    /** Small, varied pauses between actions. */
+    public boolean natural = true;
+
     public boolean swim = true;
     public boolean doors = true;
     public int searchWide = 20;

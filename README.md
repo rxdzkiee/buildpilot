@@ -10,8 +10,10 @@ A client-side Fabric mod that walks, builds and breaks along a [BuildPrint](#req
 - **Auto eat:** food when hungry, golden apples when health is low.
 - **Restocking:** blocks and food from chests you mark.
 - **In-game settings:** saved between sessions.
-- **Deterministic work order:** stable priority and coordinate tie-breaking; no randomized block selection.
-- **Lag-conscious planning:** schematic scans and BuildPilot's building-path searches are spread across client ticks.
+- **Work queue:** one scan finds many blocks, then they are worked through by priority.
+- **Low-end mode:** small per-tick limits for scanning and pathfinding.
+- **Natural pacing:** smooth head turns, real key presses and short, varied pauses.
+- **Clear feedback:** live action bar and coloured chat with clickable buttons.
 
 ## Requirements
 
@@ -21,7 +23,7 @@ A client-side Fabric mod that walks, builds and breaks along a [BuildPrint](#req
 | Fabric Loader | 0.19.5 or newer |
 | Java | 25 |
 | Fabric API | build for 26.3 |
-| BuildPrint | build for 26.3 |
+| BuildPrint | build for 26.3 (0.1.41 or newer for layer support) |
 
 ## Installation
 
@@ -57,6 +59,8 @@ All commands start with `/buildpilot`.
 | `hand <true\|false>` | Place simple blocks by clicking them into position |
 | `defense <true\|false>` | Mob defense |
 | `autoeat <true\|false>` | Auto eat |
+| `lowend <true\|false>` | Smaller per-tick limits (default on) |
+| `natural <true\|false>` | Varied pauses between actions (default on) |
 | `chest` | Mark or unmark the chest you are looking at |
 | `food <0-100>` | Hunger level at which to stop when out of food |
 | `health <0-100>` | Health level at which to stop or recover |
@@ -105,6 +109,7 @@ Use the in-game menu. Settings are stored in `config/buildpilot.json`. Health is
 | Setting | Default |
 |---|---|
 | Swimming, doors, restock, spears, flee | On |
+| Low-end mode, natural pacing | On |
 | Flee at health | 6 |
 | Search range, wide / high | 20 / 8 blocks (up to 32 / 16) |
 | Break next to water | Off |
@@ -112,9 +117,30 @@ Use the in-game menu. Settings are stored in `config/buildpilot.json`. Health is
 
 ## Performance and progress
 
-BuildPilot does not scan an entire schematic or finish a large route search in one client tick. It limits schematic scanning to about 1.5 ms (and at most 768 cells) per tick, and expands at most 128 building-pathfinding nodes per tick. BuildPrint API reflection lookups are cached, and the scanner reuses its block-position cursor to reduce allocation and garbage-collection pressure.
+Nothing is scanned until you start, and scanning ends when you stop.
 
-The status field reports `Scanning build: ...%`, `Finding path...`, or the current `Breaking` / `Placing` coordinates. This incremental approach can add a short planning delay before the next action, but avoids large single-tick CPU spikes. Actual block-breaking speed is still governed by Minecraft's normal mining rules and the server/world tick rate; a server with poor TPS or network delay can still slow the visible result.
+One scan fills a queue of up to 1024 blocks. Finishing or skipping a block takes the next one from the queue. A new scan happens when the queue runs out, or after you move more than 8 blocks sideways or 4 up or down. The first scan covers 12 blocks wide and 6 high; the full search range is used only when nothing is found close by.
+
+| Per tick | Low-end on | Low-end off |
+|---|---|---|
+| Scanned cells (time limit) | 512 (1 ms) | 2048 (2.5 ms) |
+| Path nodes (time limit) | 128 (1.5 ms) | 256 (2.5 ms) |
+
+The time limits cover scanning and pathfinding only and are checked between steps, so they are approximate.
+
+## Layer view
+
+When BuildPrint's layer view is on for a build, BuildPilot places and breaks only in the shown layers, on whichever axis you chose. Changing the layers while it runs makes it scan again. It does not move to the next layer by itself: when it stops, step the layer in BuildPrint and press **[Start]**.
+
+A single layer with nothing under or beside it cannot be placed by hand. The stop message counts those blocks.
+
+Temporary pillars, bridges and stairs, and their cleanup, can still be outside the shown layers.
+
+## Messages
+
+The action bar shows the current step and the number of changes made. Chat messages have **[Start]**, **[Stop]**, **[Status]** and **[Menu]** buttons: open chat and click one.
+
+When it stops, the message says whether it finished, ran out of blocks, or could not reach or safely break some blocks.
 
 ## Behaviour
 
@@ -158,7 +184,7 @@ The status field reports `Scanning build: ...%`, `Finding path...`, or the curre
 - Death or leaving the world
 - Missing blocks or usable tools
 - A BuildPrint server rule forbids placing or breaking
-- Nothing reachable is left
+- The build is finished, or nothing reachable is left
 
 Food and health stops are held back during a fight.
 
@@ -178,10 +204,23 @@ Requires JDK 25 and Gradle 9.9.4.
 gradle build
 ```
 
-The jar is written to `build/libs/buildpilot-1.3.1.jar`.
+The jar is written to `build/libs/buildpilot-1.5.0.jar`.
 
 The included GitHub Actions workflow builds every push and pull request. Pushing a `v*` tag also publishes a release.
 
 ## Fair use
 
 BuildPilot makes no attempt to evade anticheat. Use it only where automation is allowed; many servers ban automated building and combat.
+
+## Changes in 1.4.0
+
+- Fixed scanning restarting whenever the player moved one block.
+- Fixed a full rescan after every placed, broken or skipped block.
+- Fixed retrying the same unseen block from the same spot for up to 30 seconds.
+- Fixed slow mining being abandoned after 30 seconds.
+- Added the action bar, clickable chat buttons, low-end mode and natural pacing.
+
+## Changes in 1.5.0
+
+- Added support for BuildPrint's layer view.
+- Fixed "finished" being reported while blocks with nothing to click against were still missing.

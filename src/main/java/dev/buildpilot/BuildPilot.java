@@ -43,7 +43,7 @@ public class BuildPilot implements ClientModInitializer {
                 literal("buildpilot")
                         .then(literal("start").executes(c -> { Pilot.start(); return 1; }))
                         .then(literal("stop").executes(c -> { Pilot.stop("stopped by you"); return 1; }))
-                        .then(literal("status").executes(c -> { Pilot.say(Pilot.status); return 1; }))
+                        .then(literal("status").executes(c -> { Pilot.report(); return 1; }))
                         .then(literal("gui").executes(c -> { openScreen = true; return 1; }))
                         .then(number("food", v -> Pilot.CONFIG.minFood = v))
                         .then(number("health", v -> Pilot.CONFIG.minHealth = v))
@@ -71,6 +71,18 @@ public class BuildPilot implements ClientModInitializer {
                         .then(literal("autoeat").then(argument("on", BoolArgumentType.bool()).executes(c -> {
                             Pilot.CONFIG.autoEat = BoolArgumentType.getBool(c, "on");
                             Pilot.CONFIG.save();
+                            return 1;
+                        })))
+                        .then(literal("lowend").then(argument("on", BoolArgumentType.bool()).executes(c -> {
+                            Pilot.CONFIG.lowEnd = BoolArgumentType.getBool(c, "on");
+                            Pilot.CONFIG.save();
+                            Pilot.say("Low-end mode " + (Pilot.CONFIG.lowEnd ? "on" : "off"));
+                            return 1;
+                        })))
+                        .then(literal("natural").then(argument("on", BoolArgumentType.bool()).executes(c -> {
+                            Pilot.CONFIG.natural = BoolArgumentType.getBool(c, "on");
+                            Pilot.CONFIG.save();
+                            Pilot.say("Natural pacing " + (Pilot.CONFIG.natural ? "on" : "off"));
                             return 1;
                         })))
                         .then(literal("chest").executes(c -> { Restock.mark(); return 1; }))
