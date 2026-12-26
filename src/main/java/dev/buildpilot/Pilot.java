@@ -34,7 +34,7 @@ public final class Pilot {
     private static BlockPos lastWorked;
     private static Deque<PathFinder.Step> path;
     private static PathFinder.Search pathSearch;
-    private static Finder finder;
+    private static Picker finder;
     private static int workTicks, replans, barTicks;
     /** The target's block when it was chosen, to tell real progress from a target that just lapsed. */
     private static BlockState targetBefore;
@@ -775,11 +775,11 @@ public final class Pilot {
             protectedBlocks.clear();
             unsupported.clear();
             lacking = null;
-            finder = new Finder(mc, center, CONFIG.searchWide, CONFIG.searchHigh);
+            finder = new Picker(mc, center, CONFIG.searchWide, CONFIG.searchHigh);
         }
         // Moving does not restart a search that is under way.
         if (!finder.advance(mc, lastWorked, CONFIG.lowEnd ? 1_000_000L : 2_500_000L)) {
-            status = "Looking for the next block...";
+            status = "Picking the next block...";
             return null;
         }
         Target best = finder.result();

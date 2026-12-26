@@ -10,7 +10,7 @@ A client-side Fabric mod that walks, builds and breaks along a [BuildPrint](#req
 - **Auto eat:** food when hungry, golden apples when health is low.
 - **Restocking:** blocks and food from chests you mark.
 - **In-game settings:** saved between sessions.
-- **Nearest-first search:** finds the next block from where you stand, with no scan of the whole build.
+- **Player-like order:** carries on beside the last block, with a little randomness.
 - **Low-end mode:** small per-tick limits for block searching and pathfinding.
 - **Natural pacing:** smooth head turns, real key presses and short, varied pauses.
 - **Clear feedback:** live action bar and coloured chat with clickable buttons.
@@ -115,13 +115,16 @@ Use the in-game menu. Settings are stored in `config/buildpilot.json`. Health is
 | Break next to water | Off |
 | Break containers (contents spill) | Off |
 
-## Performance and progress
+## Work order
 
-There is no scanning phase. When BuildPilot needs something to do, it checks blocks outward from your feet, nearest first, and stops shortly after the first one that needs work. It does this only while running and stores no list of the build.
+The whole build is not scanned. Each time it needs a block, BuildPilot:
 
-A nearby block is usually found at once. A long search, such as the last check before it reports "finished", is spread over ticks: up to about 1 ms each in low-end mode and 2.5 ms otherwise. Moving does not restart it.
+1. Looks at the blocks touching the last one it worked on.
+2. If none of those needs work, looks outward from your feet and stops just past the first that does.
 
-Pathfinding is limited to 128 nodes or 1.5 ms per tick in low-end mode, and 256 nodes or 2.5 ms otherwise.
+From what it found, it fixes wrong blocks first, then fills gaps from the lowest level, then clears extras from the highest. With natural pacing on it usually takes the closest and sometimes the second or third. With it off it always takes the closest.
+
+This order applies to the blocks just looked at, not the whole build. A search for a distant block is spread over ticks.
 
 ## Layer view
 
@@ -199,7 +202,7 @@ Requires JDK 25 and Gradle 9.9.4.
 gradle build
 ```
 
-The jar is written to `build/libs/buildpilot-1.6.0.jar`.
+The jar is written to `build/libs/buildpilot-1.7.0.jar`.
 
 The included GitHub Actions workflow builds every push and pull request. Pushing a `v*` tag also publishes a release.
 
@@ -223,3 +226,7 @@ BuildPilot makes no attempt to evade anticheat. Use it only where automation is 
 ## Changes in 1.6.0
 
 - Replaced schematic scanning and the work queue with a nearest-first search.
+
+## Changes in 1.7.0
+
+- Replaced nearest-first order with a structured, partly random order.
