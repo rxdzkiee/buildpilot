@@ -21,6 +21,72 @@ import java.util.function.Predicate;
 
 public final class Pilot {
     private record Target(int id, BlockPos pos, boolean dig) {}
+    private record ScanRegion(int id, int minX, int maxX, int minY, int maxY, int minZ, int maxZ) {}
+
+    /** Persistent schematic scan cursor; block checks are spread over multiple client ticks. */
+    private static final class ScanState {
+        final String dimension;
+        final BlockPos center;
+        final List<ScanRegion> regions = new ArrayList<>();
+        long totalCells;
+        long scannedCells;
+        int regionIndex;
+        int x, y, z;
+        final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        Target best;
+        double bestScore = Double.POSITIVE_INFINITY;
+        Item lacking;
+
+        ScanState(Minecraft mc, BlockPos center) {
+            this.center = center.immutable();
+            this.dimension = mc.level.dimension().identifier().toString();
+            for (int id : BuildPrint.ids()) {
+                if (!dimension.equals(BuildPrint.dimension(id))) continue;
+                int[] b = BuildPrint.bounds(id);
+                if (b == null || b.length < 6) continue;
+                int minX = Math.max(b[0], center.getX() - CONFIG.searchWide);
+                int maxX = Math.min(b[3], center.getX() + CONFIG.searchWide);
+                int minY = Math.max(b[1], center.getY() - CONFIG.searchHigh);
+                int maxY = Math.min(b[4], center.getY() + CONFIG.searchHigh);
+                int minZ = Math.max(b[2], center.getZ() - CONFIG.searchWide);
+                int maxZ = Math.min(b[5], center.getZ() + CONFIG.searchWide);
+                if (minX > maxX || minY > maxY || minZ > maxZ) continue;
+                regions.add(new ScanRegion(id, minX, maxX, minY, maxY, minZ, maxZ));
+                totalCells += (long) (maxX - minX + 1) * (maxY - minY + 1) * (maxZ - minZ + 1);
+            }
+            selectRegion();
+        }
+
+        private void selectRegion() {
+            if (regionIndex >= regions.size()) return;
+            ScanRegion r = regions.get(regionIndex);
+            x = r.minX();
+            y = r.minY();
+            z = r.minZ();
+        }
+
+        boolean hasCell() { return regionIndex < regions.size(); }
+
+        ScanRegion region() { return regions.get(regionIndex); }
+
+        void advance() {
+            ScanRegion r = region();
+            if (z < r.maxZ()) {
+                z++;
+            } else if (y < r.maxY()) {
+                z = r.minZ();
+                y++;
+            } else if (x < r.maxX()) {
+                z = r.minZ();
+                y = r.minY();
+                x++;
+            } else {
+                regionIndex++;
+                selectRegion();
+            }
+            scannedCells++;
+        }
+    }
 
     static final Config CONFIG = Config.load();
     static String status = "Idle";
@@ -32,7 +98,12 @@ public final class Pilot {
     /** Last completed block; used to keep nearby work grouped into a coherent pass. */
     private static BlockPos lastWorked;
     private static Deque<PathFinder.Step> path;
+    private static PathFinder.Search pathSearch;
+    private static ScanState scan;
     private static int workTicks, stuckTicks;
+    private static final int PATH_NODES_PER_TICK = 128;
+    private static final int SCAN_MAX_CELLS_PER_TICK = 768;
+    private static final long SCAN_TIME_BUDGET_NANOS = 1_500_000L;
     private static Vec3 lastPos = Vec3.ZERO;
     private static final Set<BlockPos> skipped = new HashSet<>();
     private static final Set<BlockPos> redone = new HashSet<>();
@@ -78,6 +149,8 @@ public final class Pilot {
         target = null;
         lastWorked = null;
         path = null;
+        pathSearch = null;
+        scan = null;
         world = mc.level;
         startedWithTool = hasTool(mc.player);
         running = true;
@@ -88,6 +161,8 @@ public final class Pilot {
     static void stop(String reason) {
         if (!running) return;
         running = false;
+        scan = null;
+        pathSearch = null;
         Backpack.reset(Minecraft.getInstance());
         Defense.reset();
         Eat.reset();
@@ -120,6 +195,7 @@ public final class Pilot {
     /** Plans afresh after a fight, since the player may have moved. */
     static void resume() {
         path = null;
+        pathSearch = null;
         current = null;
         placing = null;
         workTicks = 0;
@@ -188,6 +264,8 @@ public final class Pilot {
         }
         if (target != null && !stillNeeded(mc, target)) {
             release();
+            pathSearch = null;
+            scan = null;
             if (target.id() < 0 && mc.level.getBlockState(target.pos()).canBeReplaced()) forget(mc, target.pos());
             lastWorked = target.pos();
             target = null;
@@ -203,6 +281,7 @@ public final class Pilot {
             if (pause > 0) { pause--; return; }
             target = nextTarget(mc);
             path = null;
+            pathSearch = null;
             workTicks = 0;
             stuckTicks = 0;
             if (target == null) return;
@@ -216,7 +295,13 @@ public final class Pilot {
         // Sneaking over an edge, the feet can be past the block that holds us up.
         if (!trail.isEmpty() && !PathFinder.standable(mc.level, feet)) feet = trail.peekLast().from();
         if (path == null) {
-            path = findPath(mc, player, feet);
+            if (pathSearch == null || !pathSearch.startedAt(feet)) pathSearch = findPath(mc, player, feet);
+            if (!pathSearch.advance(PATH_NODES_PER_TICK)) {
+                status = "Finding path...";
+                return;
+            }
+            path = pathSearch.result();
+            pathSearch = null;
             current = null;
             if (path == null) {
                 if (trail.isEmpty()) {
@@ -241,7 +326,7 @@ public final class Pilot {
     }
 
     /** A route to a spot from which the wanted face can actually be seen. */
-    private static Deque<PathFinder.Step> findPath(Minecraft mc, LocalPlayer player, BlockPos feet) {
+    private static PathFinder.Search findPath(Minecraft mc, LocalPlayer player, BlockPos feet) {
         BlockPos t = target.pos();
         String want = target.id() < 0 ? null : BuildPrint.expected(target.id(), t.getX(), t.getY(), t.getZ());
         boolean dig = target.dig();
@@ -257,8 +342,9 @@ public final class Pilot {
                 .filter(Pilot::isTempBlock).mapToInt(ItemStack::getCount).sum()) : 0;
         // The search asks about the same cells many times, so remember the answers.
         Map<BlockPos, Boolean> inBuild = new HashMap<>();
-        return PathFinder.find(mc.level, feet, t, goal, blocks,
-                p -> p.equals(t) || inBuild.computeIfAbsent(p, Pilot::partOfBuild), !trail.isEmpty());
+        List<Integer> buildIds = BuildPrint.ids();
+        return PathFinder.search(mc.level, feet, t, goal, blocks,
+                p -> p.equals(t) || inBuild.computeIfAbsent(p, q -> partOfBuild(q, buildIds)), !trail.isEmpty());
     }
 
     static boolean isTempBlock(ItemStack s) {
@@ -266,8 +352,14 @@ public final class Pilot {
     }
 
     private static boolean partOfBuild(BlockPos p) {
-        return BuildPrint.ids().stream().anyMatch(id ->
-                itemFor(BuildPrint.expected(id, p.getX(), p.getY(), p.getZ())) != Items.AIR);
+        return partOfBuild(p, BuildPrint.ids());
+    }
+
+    private static boolean partOfBuild(BlockPos p, List<Integer> ids) {
+        for (int id : ids) {
+            if (itemFor(BuildPrint.expected(id, p.getX(), p.getY(), p.getZ())) != Items.AIR) return true;
+        }
+        return false;
     }
 
     private static double flatDistance(LocalPlayer player, BlockPos p) {
@@ -444,13 +536,16 @@ public final class Pilot {
     }
 
     private static void skip() {
-        skipped.add(target.pos());
+        if (target != null) skipped.add(target.pos());
         release();
         target = null;
+        path = null;
+        pathSearch = null;
     }
 
     private static void work(Minecraft mc, LocalPlayer player) {
         BlockPos pos = target.pos();
+        status = (target.dig() ? "Breaking " : "Placing ") + pos.getX() + ", " + pos.getY() + ", " + pos.getZ();
         if (++workTicks > (target.dig() ? 600 : 120)) { skip(); return; }
         if (Vec3.atCenterOf(pos).distanceTo(player.getEyePosition()) > 5.0) { path = null; return; }
         if (target.dig()) breakBlock(mc, player, pos, true);
@@ -635,65 +730,77 @@ public final class Pilot {
         return "MISSING".equals(s) && has(mc.player, itemFor(BuildPrint.expected(t.id(), p.getX(), p.getY(), p.getZ())));
     }
 
-    /** Selects a nearby task while favoring a continuous work area and bottom-up placement. */
+    /** Selects a nearby task without doing the whole schematic scan in a single client tick. */
     private static Target nextTarget(Minecraft mc) {
         LocalPlayer player = mc.player;
-        String dim = mc.level.dimension().identifier().toString();
         BlockPos center = player.blockPosition();
-        Target best = null;
-        double bestScore = Double.POSITIVE_INFINITY;
-        Item lacking = null;
+        String dimension = mc.level.dimension().identifier().toString();
+        if (scan == null || !scan.center.equals(center) || !scan.dimension.equals(dimension)) {
+            scan = new ScanState(mc, center);
+        }
 
-        for (int id : BuildPrint.ids()) {
-            if (!BuildPrint.visible(id) || !dim.equals(BuildPrint.dimension(id))) continue;
-            int[] bounds = BuildPrint.bounds(id);
+        long deadline = System.nanoTime() + SCAN_TIME_BUDGET_NANOS;
+        int processed = 0;
+        while (scan.hasCell() && processed < SCAN_MAX_CELLS_PER_TICK && System.nanoTime() < deadline) {
+            ScanRegion region = scan.region();
+            int id = region.id();
+            int x = scan.x;
+            int y = scan.y;
+            int z = scan.z;
+            scan.advance();
+            processed++;
 
-            for (int x = Math.max(bounds[0], center.getX() - CONFIG.searchWide); x <= Math.min(bounds[3], center.getX() + CONFIG.searchWide); x++) {
-                for (int y = Math.max(bounds[1], center.getY() - CONFIG.searchHigh); y <= Math.min(bounds[4], center.getY() + CONFIG.searchHigh); y++) {
-                    for (int z = Math.max(bounds[2], center.getZ() - CONFIG.searchWide); z <= Math.min(bounds[5], center.getZ() + CONFIG.searchWide); z++) {
-                        BlockPos pos = new BlockPos(x, y, z);
-                        if (isReserved(pos)) continue;
+            BlockPos pos = scan.cursor.set(x, y, z);
+            if (isReserved(pos)) continue;
 
-                        String state = BuildPrint.status(id, x, y, z);
-                        boolean turned = !redone.contains(pos) && wrongWay(mc, id, pos, state);
-                        boolean wrongBlock = "WRONG_BLOCK".equals(state);
-                        boolean extra = "EXTRA".equals(state);
-                        boolean dig = turned || CONFIG.breaking && (wrongBlock || extra);
-                        boolean place = CONFIG.build && "MISSING".equals(state);
-                        if (!dig && !place) continue;
-                        if (dig && !safeToDig(mc, pos)) continue;
+            String state = BuildPrint.status(id, x, y, z);
+            boolean turned = !redone.contains(pos) && wrongWay(mc, id, pos, state);
+            boolean wrongBlock = "WRONG_BLOCK".equals(state);
+            boolean extra = "EXTRA".equals(state);
+            boolean dig = turned || CONFIG.breaking && (wrongBlock || extra);
+            boolean place = CONFIG.build && "MISSING".equals(state);
+            if (!dig && !place) continue;
+            if (dig && !safeToDig(mc, pos)) continue;
 
-                        if (place) {
-                            Item item = itemFor(BuildPrint.expected(id, x, y, z));
-                            if (item == Items.AIR) continue;
-                            if (!has(player, item)) {
-                                lacking = item;
-                                continue;
-                            }
-                            String expected = BuildPrint.expected(id, x, y, z);
-                            if (CONFIG.handPlace && Faces.byHand(expected) && !hasSupport(mc, pos)) continue;
-                        }
-
-                        // Correct wrong blocks first, fill nearby missing cells next, and leave
-                        // unrelated EXTRA cleanup until the active build work is mostly done.
-                        double actionPriority = turned || wrongBlock ? 0.0 : place ? 5.0 : 13.0;
-                        double playerDistance = Math.sqrt(pos.distSqr(center));
-                        double continuityDistance = lastWorked == null
-                                ? 0.0
-                                : Math.sqrt(pos.distSqr(lastWorked));
-                        double buildUpPenalty = place ? Math.max(0, y - center.getY()) * 1.25 : 0.0;
-                        double score = actionPriority + playerDistance
-                                + continuityDistance * 0.40 + buildUpPenalty;
-
-                        if (isBetterTarget(score, pos, id, bestScore, best)) {
-                            bestScore = score;
-                            best = new Target(id, pos, dig);
-                        }
-                    }
+            String expected = null;
+            if (place) {
+                expected = BuildPrint.expected(id, x, y, z);
+                Item item = itemFor(expected);
+                if (item == Items.AIR) continue;
+                if (!has(player, item)) {
+                    if (scan.lacking == null) scan.lacking = item;
+                    continue;
                 }
+                if (CONFIG.handPlace && Faces.byHand(expected) && !hasSupport(mc, pos)) continue;
+            }
+
+            // Correct wrong blocks first, fill nearby missing cells next, and leave
+            // unrelated EXTRA cleanup until the active build work is mostly done.
+            double actionPriority = turned || wrongBlock ? 0.0 : place ? 5.0 : 13.0;
+            double playerDistance = Math.sqrt(pos.distSqr(center));
+            double continuityDistance = lastWorked == null
+                    ? 0.0
+                    : Math.sqrt(pos.distSqr(lastWorked));
+            double buildUpPenalty = place ? Math.max(0, y - center.getY()) * 1.25 : 0.0;
+            double score = actionPriority + playerDistance
+                    + continuityDistance * 0.40 + buildUpPenalty;
+
+            if (isBetterTarget(score, pos, id, scan.bestScore, scan.best)) {
+                scan.bestScore = score;
+                // Keep the target immutable; the scan cursor is reused next tick.
+                scan.best = new Target(id, pos.immutable(), dig);
             }
         }
 
+        if (scan.hasCell()) {
+            long percent = scan.totalCells == 0 ? 99 : Math.min(99, scan.scannedCells * 100 / scan.totalCells);
+            status = "Scanning build: " + percent + "%";
+            return null;
+        }
+
+        ScanState completed = scan;
+        scan = null;
+        Target best = completed.best;
         if (best == null && trail.isEmpty() && CONFIG.breaking) best = leftover(mc, center);
         if (best == null && !trail.isEmpty()) {
             retreating = true;
@@ -701,9 +808,9 @@ public final class Pilot {
             skipped.clear();
             doneAtRetry = done;
         } else if (best == null) {
-            Item need = lacking;
-            if (need != null && Restock.request(mc, s -> s.is(need))) return null;
-            if (lacking != null) stop("no blocks left, need " + new ItemStack(lacking).getHoverName().getString());
+            Item need = completed.lacking;
+            if (need != null && Restock.request(mc, item -> item.is(need))) return null;
+            if (completed.lacking != null) stop("no blocks left, need " + new ItemStack(completed.lacking).getHoverName().getString());
             else stop("nothing reachable left nearby (" + skipped.size() + " skipped)");
         }
         return best;

@@ -10,6 +10,8 @@ A client-side Fabric mod that walks, builds and breaks along a [BuildPrint](#req
 - **Auto eat:** food when hungry, golden apples when health is low.
 - **Restocking:** blocks and food from chests you mark.
 - **In-game settings:** saved between sessions.
+- **Deterministic work order:** stable priority and coordinate tie-breaking; no randomized block selection.
+- **Lag-conscious planning:** schematic scans and BuildPilot's building-path searches are spread across client ticks.
 
 ## Requirements
 
@@ -108,6 +110,12 @@ Use the in-game menu. Settings are stored in `config/buildpilot.json`. Health is
 | Break next to water | Off |
 | Break containers (contents spill) | Off |
 
+## Performance and progress
+
+BuildPilot does not scan an entire schematic or finish a large route search in one client tick. It limits schematic scanning to about 1.5 ms (and at most 768 cells) per tick, and expands at most 128 building-pathfinding nodes per tick. BuildPrint API reflection lookups are cached, and the scanner reuses its block-position cursor to reduce allocation and garbage-collection pressure.
+
+The status field reports `Scanning build: ...%`, `Finding path...`, or the current `Breaking` / `Placing` coordinates. This incremental approach can add a short planning delay before the next action, but avoids large single-tick CPU spikes. Actual block-breaking speed is still governed by Minecraft's normal mining rules and the server/world tick rate; a server with poor TPS or network delay can still slow the visible result.
+
 ## Behaviour
 
 ### Movement and cleanup
@@ -170,7 +178,7 @@ Requires JDK 25 and Gradle 9.9.4.
 gradle build
 ```
 
-The jar is written to `build/libs/buildpilot-1.3.0.jar`.
+The jar is written to `build/libs/buildpilot-1.3.1.jar`.
 
 The included GitHub Actions workflow builds every push and pull request. Pushing a `v*` tag also publishes a release.
 

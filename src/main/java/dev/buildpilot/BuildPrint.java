@@ -2,16 +2,42 @@ package dev.buildpilot;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /** Calls BuildPrint's public API by reflection, so no BuildPrint jar is needed to compile. */
 final class BuildPrint {
     private BuildPrint() {}
 
+    /*
+     * Target scanning and pathfinding ask the API for status/expected-state many times.
+     * Resolving the class and method on every block was needlessly expensive and caused
+     * client tick spikes. Resolve each public API method once and reuse it.
+     */
+    private static final Map<String, Class<?>> CLASSES = new HashMap<>();
+    private static final Map<String, Method> METHODS = new HashMap<>();
+
+    private static Method method(String type, String name, Class<?>[] types) throws ReflectiveOperationException {
+        StringBuilder key = new StringBuilder(type).append('#').append(name);
+        for (Class<?> parameter : types) key.append(':').append(parameter.getName());
+        String cacheKey = key.toString();
+        Method cached = METHODS.get(cacheKey);
+        if (cached != null) return cached;
+
+        Class<?> api = CLASSES.get(type);
+        if (api == null) {
+            api = Class.forName("com.buildprint.api." + type);
+            CLASSES.put(type, api);
+        }
+        Method resolved = api.getMethod(name, types);
+        METHODS.put(cacheKey, resolved);
+        return resolved;
+    }
+
     private static Object call(String type, String name, Class<?>[] types, Object... args) {
         try {
-            Method m = Class.forName("com.buildprint.api." + type).getMethod(name, types);
-            return m.invoke(null, args);
+            return method(type, name, types).invoke(null, args);
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException("BuildPrint API " + type + "." + name + " unavailable", e);
         }
