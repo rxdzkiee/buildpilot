@@ -34,9 +34,7 @@ public final class Pilot {
     private static BlockPos lastWorked;
     private static Deque<PathFinder.Step> path;
     private static PathFinder.Search pathSearch;
-    private static Planner planner;
-    /** True while looking over the whole search range, after finding nothing close by. */
-    private static boolean farScan;
+    private static Finder finder;
     private static int workTicks, replans, barTicks;
     /** The target's block when it was chosen, to tell real progress from a target that just lapsed. */
     private static BlockState targetBefore;
@@ -92,8 +90,7 @@ public final class Pilot {
         lastWorked = null;
         path = null;
         pathSearch = null;
-        planner = null;
-        farScan = false;
+        finder = null;
         barTicks = 0;
         protectedBlocks.clear();
         world = mc.level;
@@ -116,8 +113,7 @@ public final class Pilot {
     /** Drops all plans when the player changes the layer view. */
     private static void followLayers() {
         if (!Layers.refresh()) return;
-        planner = null;
-        farScan = false;
+        finder = null;
         target = null;
         lastWorked = null;
         skipped.clear();
@@ -133,7 +129,7 @@ public final class Pilot {
     static void stop(String reason) {
         if (!running) return;
         running = false;
-        planner = null;
+        finder = null;
         pathSearch = null;
         Backpack.reset(Minecraft.getInstance());
         Defense.reset();
@@ -255,7 +251,6 @@ public final class Pilot {
             if (target.id() < 0 && mc.level.getBlockState(target.pos()).canBeReplaced()) forget(mc, target.pos());
             lastWorked = target.pos();
             if (mc.level.getBlockState(target.pos()) != targetBefore) done++;
-            if (planner != null) planner.refresh(mc, target.id(), target.pos());
             target = null;
             pause = CONFIG.natural ? 2 + ThreadLocalRandom.current().nextInt(4) : 1;
         }
@@ -773,45 +768,24 @@ public final class Pilot {
         return new Target(id, pos.immutable(), dig);
     }
 
-    /** Takes the next block from the queue, scanning only when the queue needs refilling. */
+    /** The next block to work on, or null while still looking or when there is none. */
     private static Target nextTarget(Minecraft mc) {
         BlockPos center = mc.player.blockPosition();
-        if (planner != null && planner.stale(mc, center)) planner = null;
-        if (planner == null) {
+        if (finder == null) {
             protectedBlocks.clear();
             unsupported.clear();
             lacking = null;
-            int wide = farScan ? CONFIG.searchWide : Math.min(CONFIG.searchWide, 12);
-            int high = farScan ? CONFIG.searchHigh : Math.min(CONFIG.searchHigh, 6);
-            planner = new Planner(mc, center, wide, high);
+            finder = new Finder(mc, center, CONFIG.searchWide, CONFIG.searchHigh);
         }
-        if (planner.scanning()) {
-            planner.scan(mc, center, lastWorked, CONFIG.lowEnd ? 512 : 2048, CONFIG.lowEnd ? 1_000_000L : 2_500_000L);
-            if (planner.scanning()) {
-                status = "Scanning build: " + planner.percent() + "%";
-                return null;
-            }
-        }
-        Target best = planner.next(mc, center, lastWorked);
-        if (best != null) {
-            farScan = false;
-            return best;
-        }
-        if (planner.hasQueued()) return null;
-        // The queue ran out after some work: look again close by.
-        if (planner.handedOut()) {
-            planner = null;
+        // Moving does not restart a search that is under way.
+        if (!finder.advance(mc, lastWorked, CONFIG.lowEnd ? 1_000_000L : 2_500_000L)) {
+            status = "Looking for the next block...";
             return null;
         }
-        // Nothing close by: look further before giving up.
-        if (!farScan) {
-            farScan = true;
-            planner = null;
-            return null;
-        }
-        boolean noBuild = planner.empty();
-        planner = null;
-        farScan = false;
+        Target best = finder.result();
+        boolean noBuild = !finder.hasBuild();
+        finder = null;
+        if (best != null) return best;
         if (trail.isEmpty() && CONFIG.breaking) best = leftover(mc, center);
         if (best != null) return best;
         if (!trail.isEmpty()) {
@@ -825,10 +799,10 @@ public final class Pilot {
                 stop("no blocks left, need " + new ItemStack(need).getHoverName().getString());
             }
         } else if (noBuild) {
-            stop((Layers.any() ? "nothing in the shown layers is" : "no BuildPrint schematic") + " within range ("
-                    + CONFIG.searchWide + " wide, " + CONFIG.searchHigh + " high)");
+            stop("no BuildPrint schematic is loaded in this dimension");
         } else if (skipped.isEmpty() && protectedBlocks.isEmpty() && unsupported.isEmpty()) {
-            stop("finished" + (Layers.any() ? " layers " + Layers.describe() : "") + ", " + done + " changes made");
+            stop("finished" + (Layers.any() ? " layers " + Layers.describe() : "") + " within range, "
+                    + done + " changes made");
         } else {
             stop("nothing else reachable (" + skipped.size() + " unreachable, " + protectedBlocks.size()
                     + " left alone: next to fluid, containers or underfoot, "

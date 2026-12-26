@@ -10,8 +10,8 @@ A client-side Fabric mod that walks, builds and breaks along a [BuildPrint](#req
 - **Auto eat:** food when hungry, golden apples when health is low.
 - **Restocking:** blocks and food from chests you mark.
 - **In-game settings:** saved between sessions.
-- **Work queue:** one scan finds many blocks, then they are worked through by priority.
-- **Low-end mode:** small per-tick limits for scanning and pathfinding.
+- **Nearest-first search:** finds the next block from where you stand, with no scan of the whole build.
+- **Low-end mode:** small per-tick limits for block searching and pathfinding.
 - **Natural pacing:** smooth head turns, real key presses and short, varied pauses.
 - **Clear feedback:** live action bar and coloured chat with clickable buttons.
 
@@ -117,20 +117,15 @@ Use the in-game menu. Settings are stored in `config/buildpilot.json`. Health is
 
 ## Performance and progress
 
-Nothing is scanned until you start, and scanning ends when you stop.
+There is no scanning phase. When BuildPilot needs something to do, it checks blocks outward from your feet, nearest first, and stops shortly after the first one that needs work. It does this only while running and stores no list of the build.
 
-One scan fills a queue of up to 1024 blocks. Finishing or skipping a block takes the next one from the queue. A new scan happens when the queue runs out, or after you move more than 8 blocks sideways or 4 up or down. The first scan covers 12 blocks wide and 6 high; the full search range is used only when nothing is found close by.
+A nearby block is usually found at once. A long search, such as the last check before it reports "finished", is spread over ticks: up to about 1 ms each in low-end mode and 2.5 ms otherwise. Moving does not restart it.
 
-| Per tick | Low-end on | Low-end off |
-|---|---|---|
-| Scanned cells (time limit) | 512 (1 ms) | 2048 (2.5 ms) |
-| Path nodes (time limit) | 128 (1.5 ms) | 256 (2.5 ms) |
-
-The time limits cover scanning and pathfinding only and are checked between steps, so they are approximate.
+Pathfinding is limited to 128 nodes or 1.5 ms per tick in low-end mode, and 256 nodes or 2.5 ms otherwise.
 
 ## Layer view
 
-When BuildPrint's layer view is on for a build, BuildPilot places and breaks only in the shown layers, on whichever axis you chose. Changing the layers while it runs makes it scan again. It does not move to the next layer by itself: when it stops, step the layer in BuildPrint and press **[Start]**.
+When BuildPrint's layer view is on for a build, BuildPilot places and breaks only in the shown layers, on whichever axis you chose. Changing the layers while it runs makes it look again. It does not move to the next layer by itself: when it stops, step the layer in BuildPrint and press **[Start]**.
 
 A single layer with nothing under or beside it cannot be placed by hand. The stop message counts those blocks.
 
@@ -204,7 +199,7 @@ Requires JDK 25 and Gradle 9.9.4.
 gradle build
 ```
 
-The jar is written to `build/libs/buildpilot-1.5.0.jar`.
+The jar is written to `build/libs/buildpilot-1.6.0.jar`.
 
 The included GitHub Actions workflow builds every push and pull request. Pushing a `v*` tag also publishes a release.
 
@@ -224,3 +219,7 @@ BuildPilot makes no attempt to evade anticheat. Use it only where automation is 
 
 - Added support for BuildPrint's layer view.
 - Fixed "finished" being reported while blocks with nothing to click against were still missing.
+
+## Changes in 1.6.0
+
+- Replaced schematic scanning and the work queue with a nearest-first search.
