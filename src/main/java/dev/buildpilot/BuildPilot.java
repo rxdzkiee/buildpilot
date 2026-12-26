@@ -8,20 +8,22 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.minecraft.client.KeyMapping;
-import org.lwjgl.glfw.GLFW;
+import net.minecraft.resources.Identifier;
 import java.util.function.IntConsumer;
-import static net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.argument;
-import static net.fabricmc.fabric.api.client.command.v2.ClientCommandManager.literal;
+import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.argument;
+import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal;
 
 public class BuildPilot implements ClientModInitializer {
+    private static final KeyMapping.Category CATEGORY =
+            KeyMapping.Category.register(Identifier.fromNamespaceAndPath("buildpilot", "main"));
     private boolean openScreen;
 
     @Override
     public void onInitializeClient() {
-        KeyMapping gui = key("key.buildpilot.gui", GLFW.GLFW_KEY_O);
-        KeyMapping toggle = key("key.buildpilot.toggle", GLFW.GLFW_KEY_UNKNOWN);
+        KeyMapping gui = key("key.buildpilot.gui", InputConstants.KEY_O);
+        KeyMapping toggle = key("key.buildpilot.toggle", InputConstants.UNKNOWN.getValue());
 
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             while (gui.consumeClick()) openScreen = true;
@@ -32,7 +34,7 @@ public class BuildPilot implements ClientModInitializer {
             // Opened a tick later, so closing the chat does not close the menu.
             if (openScreen) {
                 openScreen = false;
-                mc.setScreen(new PilotScreen());
+                mc.gui.setScreen(new PilotScreen());
             }
             Pilot.tick(mc);
         });
@@ -59,8 +61,8 @@ public class BuildPilot implements ClientModInitializer {
     }
 
     private static KeyMapping key(String name, int code) {
-        return KeyBindingHelper.registerKeyBinding(
-                new KeyMapping(name, InputConstants.Type.KEYSYM, code, "category.buildpilot"));
+        return KeyMappingHelper.registerKeyMapping(
+                new KeyMapping(name, InputConstants.Type.KEYBOARD, code, CATEGORY));
     }
 
     private static LiteralArgumentBuilder<FabricClientCommandSource> number(String name, IntConsumer setter) {

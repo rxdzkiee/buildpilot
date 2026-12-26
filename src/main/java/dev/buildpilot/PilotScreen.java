@@ -1,6 +1,6 @@
 package dev.buildpilot;
 
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -27,15 +27,15 @@ public class PilotScreen extends Screen {
         addRenderableWidget(Button.builder(Component.literal(label), b -> {
             action.run();
             Pilot.CONFIG.save();
-            if (minecraft.screen == this) rebuildWidgets();
+            if (minecraft.gui.screen() == this) rebuildWidgets();
         }).bounds(width / 2 - 100 + dx, 50 + row * 24, w, 20).build());
     }
 
     @Override
-    public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
-        super.render(g, mouseX, mouseY, delta);
-        g.drawCenteredString(font, title, width / 2, 20, 0xFFFFFF);
-        g.drawCenteredString(font, Pilot.status, width / 2, 34, 0xAAAAAA);
+    public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta) {
+        super.extractRenderState(g, mouseX, mouseY, delta);
+        g.centeredText(font, title, width / 2, 20, 0xFFFFFFFF);
+        g.centeredText(font, Pilot.status, width / 2, 34, 0xFFAAAAAA);
     }
 
     @Override

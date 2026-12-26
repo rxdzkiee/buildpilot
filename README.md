@@ -1,11 +1,11 @@
-# BuildPilot (Minecraft 1.21.1, Fabric Loader 0.19.5)
+# BuildPilot (Minecraft 26.3, Fabric Loader 0.19.5)
 
 ## Build
-Needs JDK 21 and Gradle 8.14. In this folder run `gradle build`.
+Needs JDK 25 and Gradle 9.9.4. In this folder run `gradle build`.
 The mod is `build/libs/buildpilot-1.0.0.jar`.
 
 ## Install
-Put it in `mods` with Fabric API and BuildPrint for 1.21.1.
+Put it in `mods` with Fabric API and BuildPrint for 26.3.
 
 ## Use
 1. In BuildPrint, load and place a schematic. Leave BuildPrint's own Excavator OFF.

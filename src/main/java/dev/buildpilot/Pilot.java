@@ -6,13 +6,13 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.InteractionHand;
-import net.minecraft.world.inventory.ClickType;
-import net.minecraft.world.item.DiggerItem;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.tags.ItemTags;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import java.util.*;
@@ -38,7 +38,7 @@ public final class Pilot {
     static void start() {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null) return;
-        if (mc.player.isCreative() || mc.player.isSpectator()) { say("Survival mode only."); return; }
+        if (mc.player.hasInfiniteMaterials() || mc.player.isSpectator()) { say("Survival mode only."); return; }
         skipped.clear();
         target = null;
         path = null;
@@ -60,7 +60,7 @@ public final class Pilot {
 
     static void say(String text) {
         LocalPlayer p = Minecraft.getInstance().player;
-        if (p != null) p.displayClientMessage(Component.literal("[BuildPilot] " + text), false);
+        if (p != null) p.sendSystemMessage(Component.literal("[BuildPilot] " + text));
     }
 
     private static void release() {
@@ -90,7 +90,7 @@ public final class Pilot {
         if (CONFIG.breaking && startedWithTool && !hasTool(player)) { stop("no usable tools left"); return; }
         if (CONFIG.build && !BuildPrint.allows("PRINTER")) { stop("this server turned the printer off"); return; }
         if (CONFIG.breaking && !BuildPrint.allows("EASY_DESTROY")) { stop("this server turned breaking off"); return; }
-        if (mc.screen != null) { release(); return; }
+        if (mc.gui.screen() != null) { release(); return; }
 
         if (target != null && !stillNeeded(mc, target)) {
             release();
@@ -156,7 +156,7 @@ public final class Pilot {
         BuildPrint.setPrinter(false);
         BlockState state = mc.level.getBlockState(target.pos());
         if (!equipTool(mc, player, state)) { stop("no usable tool for " + state.getBlock().getName().getString()); return; }
-        Direction face = Direction.getNearest(-d.x, -d.y, -d.z);
+        Direction face = Direction.getApproximateNearest(-d.x, -d.y, -d.z);
         if (!digging) {
             digging = true;
             mc.gameMode.startDestroyBlock(target.pos(), face);
@@ -171,11 +171,12 @@ public final class Pilot {
     }
 
     private static boolean hasTool(LocalPlayer p) {
-        return p.getInventory().items.stream().anyMatch(s -> s.getItem() instanceof DiggerItem && usable(s));
+        return p.getInventory().getNonEquipmentItems().stream().anyMatch(s -> (s.is(ItemTags.PICKAXES) || s.is(ItemTags.AXES)
+                        || s.is(ItemTags.SHOVELS) || s.is(ItemTags.HOES)) && usable(s));
     }
 
     private static boolean equipTool(Minecraft mc, LocalPlayer player, BlockState state) {
-        List<ItemStack> items = player.getInventory().items;
+        List<ItemStack> items = player.getInventory().getNonEquipmentItems();
         int best = -1;
         float speed = 1f;
         for (int i = 0; i < items.size(); i++) {
@@ -187,15 +188,15 @@ public final class Pilot {
         if (best == -1) {
             if (state.requiresCorrectToolForDrops()) return false;
             for (int i = 0; i < 9; i++) {
-                if (!items.get(i).isDamageableItem()) { player.getInventory().selected = i; return true; }
+                if (!items.get(i).isDamageableItem()) { player.getInventory().setSelectedSlot(i); return true; }
             }
             return false;
         }
         if (best < 9) {
-            player.getInventory().selected = best;
+            player.getInventory().setSelectedSlot(best);
         } else {
-            mc.gameMode.handleInventoryMouseClick(player.inventoryMenu.containerId, best,
-                    player.getInventory().selected, ClickType.SWAP, player);
+            mc.gameMode.handleContainerInput(player.inventoryMenu.containerId, best,
+                    player.getInventory().getSelectedSlot(), ContainerInput.SWAP, player);
         }
         return true;
     }
@@ -204,11 +205,11 @@ public final class Pilot {
         if (state == null) return Items.AIR;
         int bracket = state.indexOf('[');
         String id = bracket < 0 ? state : state.substring(0, bracket);
-        return BuiltInRegistries.BLOCK.get(ResourceLocation.parse(id)).asItem();
+        return BuiltInRegistries.BLOCK.getValue(Identifier.parse(id)).asItem();
     }
 
     private static boolean has(LocalPlayer p, Item item) {
-        return p.getInventory().items.stream().anyMatch(s -> s.is(item)) || p.getOffhandItem().is(item);
+        return p.getInventory().getNonEquipmentItems().stream().anyMatch(s -> s.is(item)) || p.getOffhandItem().is(item);
     }
 
     private static boolean safeToDig(Minecraft mc, BlockPos pos) {
@@ -233,7 +234,7 @@ public final class Pilot {
     /** Nearest job within 20 blocks sideways and 8 up or down: lowest placing first, highest digging first. */
     private static Target nextTarget(Minecraft mc) {
         LocalPlayer player = mc.player;
-        String dim = mc.level.dimension().location().toString();
+        String dim = mc.level.dimension().identifier().toString();
         BlockPos c = player.blockPosition();
         Target best = null;
         double bestScore = Double.MAX_VALUE;
@@ -263,7 +264,7 @@ public final class Pilot {
             }
         }
         if (best == null) {
-            if (lacking != null) stop("no blocks left, need " + lacking.getDescription().getString());
+            if (lacking != null) stop("no blocks left, need " + new ItemStack(lacking).getHoverName().getString());
             else stop("nothing reachable left nearby (" + skipped.size() + " skipped)");
         }
         return best;
