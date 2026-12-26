@@ -3,21 +3,16 @@ package dev.buildpilot;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
-import java.util.concurrent.ThreadLocalRandom;
 
-/** Turns the head a little every frame: speeds up, slows down and settles like a hand on a mouse. */
+/** Applies deterministic camera easing toward the current work target. */
 final class Head {
     private static boolean active;
     private static float goalYaw, goalPitch;
     private static float yawSpeed, pitchSpeed;
-    private static float smoothTime = 0.12f;
+    private static final float SMOOTH_TIME = 0.12f;
     private static long last;
 
     static void look(float yaw, float pitch) {
-        // A big change of direction gets a slightly different rhythm each time.
-        if (!active || Math.abs(Mth.wrapDegrees(yaw - goalYaw)) > 15 || Math.abs(pitch - goalPitch) > 15) {
-            smoothTime = 0.10f + ThreadLocalRandom.current().nextFloat() * 0.06f;
-        }
         goalYaw = yaw;
         goalPitch = Mth.clamp(pitch, -90f, 90f);
         active = true;
@@ -35,6 +30,10 @@ final class Head {
         return Math.abs(Mth.wrapDegrees(goalYaw - player.getYRot()));
     }
 
+    static float pitchError(LocalPlayer player) {
+        return Math.abs(goalPitch - player.getXRot());
+    }
+
     static void rest() {
         active = false;
         yawSpeed = pitchSpeed = 0;
@@ -47,10 +46,10 @@ final class Head {
         float dt = last == 0 ? 0.016f : Math.min((now - last) / 1.0e9f, 0.05f);
         last = now;
 
-        float omega = 2f / smoothTime;
+        float omega = 2f / SMOOTH_TIME;
         float x = omega * dt;
         float decay = 1f / (1f + x + 0.48f * x * x + 0.235f * x * x * x);
-        float limit = maxSpeed * smoothTime;
+        float limit = maxSpeed * SMOOTH_TIME;
 
         float change = Mth.clamp(-Mth.wrapDegrees(goalYaw - player.getYRot()), -limit, limit);
         float temp = (yawSpeed + omega * change) * dt;

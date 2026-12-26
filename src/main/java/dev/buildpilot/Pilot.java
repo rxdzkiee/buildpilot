@@ -16,7 +16,6 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import java.util.*;
-import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Predicate;
 
 public final class Pilot {
@@ -29,6 +28,8 @@ public final class Pilot {
     private static boolean startedWithTool;
     private static Object world;
     private static Target target;
+    /** Last completed block; used to keep nearby work grouped into a coherent pass. */
+    private static BlockPos lastWorked;
     private static Deque<PathFinder.Step> path;
     private static int workTicks, stuckTicks;
     private static Vec3 lastPos = Vec3.ZERO;
@@ -70,7 +71,9 @@ public final class Pilot {
         pause = 0;
         clickCooldown = 0;
         Head.rest();
+        Defense.reset();
         target = null;
+        lastWorked = null;
         path = null;
         world = mc.level;
         startedWithTool = hasTool(mc.player);
@@ -83,6 +86,7 @@ public final class Pilot {
         if (!running) return;
         running = false;
         Backpack.reset(Minecraft.getInstance());
+        Defense.reset();
         status = "Stopped: " + reason;
         release();
         try { BuildPrint.setPrinter(false); } catch (RuntimeException e) { System.err.println("[BuildPilot] " + e); }
@@ -95,7 +99,7 @@ public final class Pilot {
         if (p != null) p.sendSystemMessage(Component.literal("[BuildPilot] " + text));
     }
 
-    private static void release() {
+    static void release() {
         Minecraft mc = Minecraft.getInstance();
         mc.options.keyUp.setDown(false);
         mc.options.keyDown.setDown(false);
@@ -104,6 +108,18 @@ public final class Pilot {
         Head.rest();
         Input.release(mc.options.keyUse);
         stopDigging(mc);
+    }
+
+    static boolean onScaffold() { return !trail.isEmpty(); }
+
+    /** Plans afresh after a fight, since the player may have moved. */
+    static void resume() {
+        path = null;
+        current = null;
+        placing = null;
+        workTicks = 0;
+        stepTicks = 0;
+        aligned = false;
     }
 
     private static void stopDigging(Minecraft mc) {
@@ -126,6 +142,8 @@ public final class Pilot {
         LocalPlayer player = mc.player;
         if (player == null || mc.level == null || mc.gameMode == null || mc.level != world) { stop("left the world"); return; }
         if (!player.isAlive()) { stop("you died"); return; }
+        // Before the food and health stops: stopping in the middle of a fight would leave you undefended.
+        if (Defense.tick(mc, player)) return;
         if (player.getFoodData().getFoodLevel() <= CONFIG.minFood) { stop("you are hungry"); return; }
         if (player.getHealth() <= CONFIG.minHealth) { stop("low health"); return; }
         if (CONFIG.breaking && startedWithTool && !hasTool(player)) { stop("no usable tools left"); return; }
@@ -147,10 +165,10 @@ public final class Pilot {
         }
         if (target != null && !stillNeeded(mc, target)) {
             release();
+            lastWorked = target.pos();
             target = null;
             done++;
-            // A short, uneven breath between blocks.
-            pause = 1 + ThreadLocalRandom.current().nextInt(4);
+            pause = 1;
         }
         if (clickCooldown > 0) clickCooldown--;
         if (retreating) {
@@ -159,7 +177,6 @@ public final class Pilot {
         }
         if (target == null) {
             if (pause > 0) { pause--; return; }
-            Faces.newJitter();
             target = nextTarget(mc);
             path = null;
             workTicks = 0;
@@ -234,7 +251,7 @@ public final class Pilot {
     }
 
     /** Turns toward a cell and steps into it. True once standing there. */
-    private static boolean moveTo(Minecraft mc, LocalPlayer player, BlockPos to, boolean careful) {
+    static boolean moveTo(Minecraft mc, LocalPlayer player, BlockPos to, boolean careful) {
         mc.options.keyDown.setDown(false);
         boolean higher = to.getY() > player.getY() + 0.6;
         if (flatDistance(player, to) < 0.3 && Math.abs(to.getY() - player.getY()) < 0.8 && player.onGround()) {
@@ -365,7 +382,7 @@ public final class Pilot {
     }
 
     /** Presses the number key for a hotbar slot; the game switches on its next tick. */
-    private static int select(Minecraft mc, LocalPlayer player, int slot) {
+    static int select(Minecraft mc, LocalPlayer player, int slot) {
         Backpack.used(slot);
         if (player.getInventory().getSelectedSlot() == slot) return READY;
         Input.tap(mc.options.keyHotbarSlots[slot]);
@@ -466,10 +483,10 @@ public final class Pilot {
         if (ready == WAIT) return;
         Input.tap(mc.options.keyUse);
         // If the block did not appear, try again after a moment; the next tick checks the result.
-        clickCooldown = 5 + ThreadLocalRandom.current().nextInt(3);
+        clickCooldown = 5;
     }
 
-    private static boolean usable(ItemStack s) {
+    static boolean usable(ItemStack s) {
         return !s.isDamageableItem() || s.getMaxDamage() - s.getDamageValue() > CONFIG.toolReserve;
     }
 
@@ -560,50 +577,68 @@ public final class Pilot {
         return "MISSING".equals(s) && has(mc.player, itemFor(BuildPrint.expected(t.id(), p.getX(), p.getY(), p.getZ())));
     }
 
-    /** Nearest job within 20 blocks sideways and 8 up or down: lowest placing first, highest digging first. */
+    /** Selects a nearby task while favoring a continuous work area and bottom-up placement. */
     private static Target nextTarget(Minecraft mc) {
         LocalPlayer player = mc.player;
         String dim = mc.level.dimension().identifier().toString();
-        BlockPos c = player.blockPosition();
+        BlockPos center = player.blockPosition();
         Target best = null;
-        double bestScore = Double.MAX_VALUE;
+        double bestScore = Double.POSITIVE_INFINITY;
         Item lacking = null;
+
         for (int id : BuildPrint.ids()) {
             if (!BuildPrint.visible(id) || !dim.equals(BuildPrint.dimension(id))) continue;
-            int[] b = BuildPrint.bounds(id);
-            for (int x = Math.max(b[0], c.getX() - 20); x <= Math.min(b[3], c.getX() + 20); x++) {
-                for (int y = Math.max(b[1], c.getY() - 8); y <= Math.min(b[4], c.getY() + 8); y++) {
-                    for (int z = Math.max(b[2], c.getZ() - 20); z <= Math.min(b[5], c.getZ() + 20); z++) {
-                        BlockPos p = new BlockPos(x, y, z);
-                        // Keep temporary blocks, and do not build into the way back.
-                        if (skipped.contains(p) || trail.stream().anyMatch(t -> p.equals(t.place())
-                                || p.equals(t.from()) || p.equals(t.from().above()))) continue;
-                        String s = BuildPrint.status(id, x, y, z);
-                        boolean turned = !redone.contains(p) && wrongWay(mc, id, p, s);
-                        boolean dig = turned || CONFIG.breaking && ("EXTRA".equals(s) || "WRONG_BLOCK".equals(s));
-                        boolean place = CONFIG.build && "MISSING".equals(s);
+            int[] bounds = BuildPrint.bounds(id);
+
+            for (int x = Math.max(bounds[0], center.getX() - 20); x <= Math.min(bounds[3], center.getX() + 20); x++) {
+                for (int y = Math.max(bounds[1], center.getY() - 8); y <= Math.min(bounds[4], center.getY() + 8); y++) {
+                    for (int z = Math.max(bounds[2], center.getZ() - 20); z <= Math.min(bounds[5], center.getZ() + 20); z++) {
+                        BlockPos pos = new BlockPos(x, y, z);
+                        if (isReserved(pos)) continue;
+
+                        String state = BuildPrint.status(id, x, y, z);
+                        boolean turned = !redone.contains(pos) && wrongWay(mc, id, pos, state);
+                        boolean wrongBlock = "WRONG_BLOCK".equals(state);
+                        boolean extra = "EXTRA".equals(state);
+                        boolean dig = turned || CONFIG.breaking && (wrongBlock || extra);
+                        boolean place = CONFIG.build && "MISSING".equals(state);
                         if (!dig && !place) continue;
-                        if (dig && !safeToDig(mc, p)) continue;
+                        if (dig && !safeToDig(mc, pos)) continue;
+
                         if (place) {
                             Item item = itemFor(BuildPrint.expected(id, x, y, z));
                             if (item == Items.AIR) continue;
-                            if (!has(player, item)) { lacking = item; continue; }
-                            // Nothing to click on yet: come back once a neighbour has been built.
-                            String want = BuildPrint.expected(id, x, y, z);
-                            if (CONFIG.handPlace && Faces.byHand(want) && !hasSupport(mc, p)) continue;
+                            if (!has(player, item)) {
+                                lacking = item;
+                                continue;
+                            }
+                            String expected = BuildPrint.expected(id, x, y, z);
+                            if (CONFIG.handPlace && Faces.byHand(expected) && !hasSupport(mc, pos)) continue;
                         }
-                        double score = p.distSqr(c) + (dig ? -(y - c.getY()) * 4 : (y - c.getY()) * 4 + 1000);
-                        // While up on temporary blocks, finish what is within reach first.
-                        if (!trail.isEmpty() && !PathFinder.inReach(c, p)) score += 10000;
-                        if (score < bestScore) { bestScore = score; best = new Target(id, p, dig); }
+
+                        // Correct wrong blocks first, fill nearby missing cells next, and leave
+                        // unrelated EXTRA cleanup until the active build work is mostly done.
+                        double actionPriority = turned || wrongBlock ? 0.0 : place ? 5.0 : 13.0;
+                        double playerDistance = Math.sqrt(pos.distSqr(center));
+                        double continuityDistance = lastWorked == null
+                                ? 0.0
+                                : Math.sqrt(pos.distSqr(lastWorked));
+                        double buildUpPenalty = place ? Math.max(0, y - center.getY()) * 1.25 : 0.0;
+                        double score = actionPriority + playerDistance
+                                + continuityDistance * 0.40 + buildUpPenalty;
+
+                        if (isBetterTarget(score, pos, id, bestScore, best)) {
+                            bestScore = score;
+                            best = new Target(id, pos, dig);
+                        }
                     }
                 }
             }
         }
+
         if (best == null && !trail.isEmpty()) {
             retreating = true;
         } else if (best == null && !skipped.isEmpty() && done > doneAtRetry) {
-            // Blocks that failed before may work now that others are finished.
             skipped.clear();
             doneAtRetry = done;
         } else if (best == null) {
@@ -612,4 +647,28 @@ public final class Pilot {
         }
         return best;
     }
+
+    private static boolean isReserved(BlockPos pos) {
+        if (skipped.contains(pos)) return true;
+        for (PathFinder.Step step : trail) {
+            if (pos.equals(step.place()) || pos.equals(step.from()) || pos.equals(step.from().above())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Stable tie-breaking keeps equal-priority work in a repeatable coordinate order. */
+    private static boolean isBetterTarget(double score, BlockPos candidate, int id,
+                                          double bestScore, Target best) {
+        if (best == null || score < bestScore - 1.0e-6) return true;
+        if (Math.abs(score - bestScore) > 1.0e-6) return false;
+
+        BlockPos current = best.pos();
+        if (candidate.getY() != current.getY()) return candidate.getY() < current.getY();
+        if (candidate.getX() != current.getX()) return candidate.getX() < current.getX();
+        if (candidate.getZ() != current.getZ()) return candidate.getZ() < current.getZ();
+        return id < best.id();
+    }
+
 }

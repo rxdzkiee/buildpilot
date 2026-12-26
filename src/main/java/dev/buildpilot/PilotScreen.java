@@ -11,10 +11,11 @@ public class PilotScreen extends Screen {
     @Override
     protected void init() {
         Config c = Pilot.CONFIG;
-        button(0, 0, 200, Pilot.isRunning() ? "Stop" : "Start", () -> {
+        button(0, 0, 98, Pilot.isRunning() ? "Stop" : "Start", () -> {
             if (Pilot.isRunning()) Pilot.stop("stopped by you");
             else { Pilot.start(); onClose(); }
         });
+        button(0, 102, 98, "Mob defense...", () -> minecraft.gui.setScreen(new DefenseScreen(this)));
         button(1, 0, 200, "Placing: " + (c.build ? "ON" : "OFF"), () -> c.build = !c.build);
         button(2, 0, 200, "Breaking: " + (c.breaking ? "ON" : "OFF"), () -> c.breaking = !c.breaking);
         button(3, 0, 98, "Food stop: " + c.minFood, () -> c.minFood = (c.minFood + 2) % 20);

@@ -63,6 +63,11 @@ public class BuildPilot implements ClientModInitializer {
                             Pilot.CONFIG.save();
                             return 1;
                         })))
+                        .then(literal("defense").then(argument("on", BoolArgumentType.bool()).executes(c -> {
+                            Pilot.CONFIG.defense = BoolArgumentType.getBool(c, "on");
+                            Pilot.CONFIG.save();
+                            return 1;
+                        })))
                         .then(literal("break").then(argument("on", BoolArgumentType.bool()).executes(c -> {
                             Pilot.CONFIG.breaking = BoolArgumentType.getBool(c, "on");
                             Pilot.CONFIG.save();

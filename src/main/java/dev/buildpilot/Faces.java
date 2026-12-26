@@ -11,10 +11,10 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
+import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import java.util.Set;
-import java.util.concurrent.ThreadLocalRandom;
 
 /** Finds which block face to look at, and checks what the crosshair is really on. */
 final class Faces {
@@ -26,14 +26,6 @@ final class Faces {
     private static final Set<String> COMPLEX = Set.of("facing", "face", "rotation", "half", "hinge", "part",
             "attachment", "hanging", "orientation", "shape", "vertical_direction", "layers", "candles",
             "pickles", "eggs", "flower_amount", "segment_amount");
-
-    private static double jitterA, jitterB;
-
-    /** Picks a new spot off the exact centre, so every click lands a bit differently. */
-    static void newJitter() {
-        jitterA = ThreadLocalRandom.current().nextDouble(-0.18, 0.18);
-        jitterB = ThreadLocalRandom.current().nextDouble(-0.18, 0.18);
-    }
 
     static boolean byHand(String want) {
         if (want == null) return false;
@@ -52,12 +44,19 @@ final class Faces {
         return level.clip(new ClipContext(from, to, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
     }
 
-    /** The closest visible face of a block that is going to be broken. */
+    /** A visible face selected by the smallest required camera adjustment. */
     static Spot toBreak(Level level, LocalPlayer player, Vec3 eye, BlockPos pos) {
         Spot best = null;
+        double bestScore = Double.POSITIVE_INFINITY;
         for (Direction face : Direction.values()) {
-            Spot s = visible(level, player, eye, pos, face, 0);
-            if (s != null && (best == null || eye.distanceToSqr(s.point()) < eye.distanceToSqr(best.point()))) best = s;
+            Spot candidate = visible(level, player, eye, pos, face, 0);
+            if (candidate == null) continue;
+
+            double score = aimCost(player, eye, candidate.point());
+            if (score < bestScore) {
+                best = candidate;
+                bestScore = score;
+            }
         }
         return best;
     }
@@ -68,6 +67,7 @@ final class Faces {
         String type = Pilot.property(want, "type");
         String id = want.split("\\[", 2)[0];
         Spot best = null;
+        double bestScore = Double.POSITIVE_INFINITY;
         for (Direction side : Direction.values()) {
             BlockPos support = pos.relative(side);
             BlockState state = level.getBlockState(support);
@@ -88,10 +88,29 @@ final class Faces {
                     BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString())) continue;
             // A standing torch clicked onto a wall would turn into a wall torch.
             if (id.endsWith("torch") && face != Direction.UP) continue;
-            Spot s = visible(level, player, eye, support, face, lift);
-            if (s != null && (best == null || eye.distanceToSqr(s.point()) < eye.distanceToSqr(best.point()))) best = s;
+            Spot candidate = visible(level, player, eye, support, face, lift);
+            if (candidate == null) continue;
+
+            double score = aimCost(player, eye, candidate.point());
+            if (score < bestScore) {
+                best = candidate;
+                bestScore = score;
+            }
         }
         return best;
+    }
+
+    /** Prefer a visible face already near the current view, avoiding arbitrary side changes. */
+    private static double aimCost(LocalPlayer player, Vec3 eye, Vec3 point) {
+        Vec3 delta = point.subtract(eye);
+        double horizontal = Math.hypot(delta.x, delta.z);
+        float yaw = horizontal < 0.001
+                ? player.getYRot()
+                : (float) Math.toDegrees(Math.atan2(delta.z, delta.x)) - 90.0f;
+        float pitch = (float) -Math.toDegrees(Math.atan2(delta.y, horizontal));
+        double yawChange = Math.abs(Mth.wrapDegrees(yaw - player.getYRot()));
+        double pitchChange = Math.abs(pitch - player.getXRot());
+        return yawChange * 1.25 + pitchChange + eye.distanceTo(point) * 0.05;
     }
 
     /** True if a click on this hit would give the wanted slab half. */
@@ -123,18 +142,14 @@ final class Faces {
         switch (face.getAxis()) {
             case X -> {
                 x = face.getStepX() > 0 ? box.maxX : box.minX;
-                y += lift != 0 ? lift * box.getYsize() : jitterA * box.getYsize();
-                z += jitterB * box.getZsize();
+                y += lift != 0 ? lift * box.getYsize() : 0;
             }
             case Y -> {
                 y = face.getStepY() > 0 ? box.maxY : box.minY;
-                x += jitterA * box.getXsize();
-                z += jitterB * box.getZsize();
             }
             case Z -> {
                 z = face.getStepZ() > 0 ? box.maxZ : box.minZ;
-                x += jitterA * box.getXsize();
-                y += lift != 0 ? lift * box.getYsize() : jitterB * box.getYsize();
+                y += lift != 0 ? lift * box.getYsize() : 0;
             }
         }
         Vec3 point = new Vec3(x, y, z);

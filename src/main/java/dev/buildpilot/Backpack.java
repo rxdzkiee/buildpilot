@@ -23,6 +23,7 @@ final class Backpack {
     private static int source, destination, wait, age;
     private static double goalX, goalY;
     private static long lastFrame;
+    private static boolean toOffhand;
 
     static boolean active() { return phase != Phase.IDLE; }
 
@@ -32,6 +33,7 @@ final class Backpack {
     static void fetch(Minecraft mc, int slot, List<Predicate<ItemStack>> extras) {
         List<ItemStack> items = mc.player.getInventory().getNonEquipmentItems();
         wanted.clear();
+        toOffhand = false;
         wanted.add(slot);
         for (Predicate<ItemStack> extra : extras) {
             if (items.subList(0, 9).stream().anyMatch(extra)) continue;
@@ -43,6 +45,15 @@ final class Backpack {
             }
         }
         java.util.Arrays.fill(filled, false);
+        Input.tap(mc.options.keyInventory);
+        next(Phase.OPENING);
+    }
+
+    /** Moves one stack from the inventory (slots 9 to 35) into the off hand. */
+    static void fetchOffhand(Minecraft mc, int slot) {
+        wanted.clear();
+        wanted.add(slot);
+        toOffhand = true;
         Input.tap(mc.options.keyInventory);
         next(Phase.OPENING);
     }
@@ -79,7 +90,7 @@ final class Backpack {
                 Integer slot = wanted.pollFirst();
                 if (slot == null) { next(Phase.CLOSING); return; }
                 source = slot;
-                destination = slotToReplace(mc);
+                destination = toOffhand ? -1 : slotToReplace(mc);
                 Slot s = mc.player.inventoryMenu.getSlot(source);
                 ContainerScreenAccessor at = (ContainerScreenAccessor) screen;
                 double scale = (double) mc.getWindow().getScreenWidth() / mc.getWindow().getGuiScaledWidth();
@@ -91,10 +102,14 @@ final class Backpack {
             case POINTING -> {
                 Slot over = ((ContainerScreenAccessor) screen).buildpilot$hovered();
                 if (over == null || over.index != source) return;
-                // Number key over a slot swaps it with that hotbar slot.
-                Input.screenPress(mc.options.keyHotbarSlots[destination]);
-                filled[destination] = true;
-                used(destination);
+                // Number key over a slot swaps it with that hotbar slot; the swap key, with the off hand.
+                if (destination < 0) {
+                    Input.screenPress(mc.options.keySwapOffhand);
+                } else {
+                    Input.screenPress(mc.options.keyHotbarSlots[destination]);
+                    filled[destination] = true;
+                    used(destination);
+                }
                 next(Phase.PICK);
             }
             case CLOSING -> {
