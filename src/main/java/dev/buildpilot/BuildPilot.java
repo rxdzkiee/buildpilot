@@ -48,6 +48,16 @@ public class BuildPilot implements ClientModInitializer {
                         .then(number("food", v -> Pilot.CONFIG.minFood = v))
                         .then(number("health", v -> Pilot.CONFIG.minHealth = v))
                         .then(number("reserve", v -> Pilot.CONFIG.toolReserve = v))
+                        .then(literal("speed").then(argument("value", IntegerArgumentType.integer(60, 720)).executes(c -> {
+                            Pilot.CONFIG.turnSpeed = IntegerArgumentType.getInteger(c, "value");
+                            Pilot.CONFIG.save();
+                            return 1;
+                        })))
+                        .then(literal("hand").then(argument("on", BoolArgumentType.bool()).executes(c -> {
+                            Pilot.CONFIG.handPlace = BoolArgumentType.getBool(c, "on");
+                            Pilot.CONFIG.save();
+                            return 1;
+                        })))
                         .then(literal("place").then(argument("on", BoolArgumentType.bool()).executes(c -> {
                             Pilot.CONFIG.build = BoolArgumentType.getBool(c, "on");
                             Pilot.CONFIG.save();

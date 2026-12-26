@@ -12,13 +12,22 @@ Put it in `mods` with Fabric API and BuildPrint for 26.3.
 2. Stand near the build with blocks and tools in your inventory.
 3. `/buildpilot start`, or press O for the menu.
 
-Commands: start, stop, status, gui, food <n>, health <n>, reserve <n>, place <true|false>, break <true|false>
+Commands: start, stop, status, gui, food <n>, health <n>, reserve <n>, place <true|false>, break <true|false>, speed <60-720>, hand <true|false>
+
+## Looking, placing and breaking
+- The head eases toward each target every frame. `speed` sets the fastest turn (degrees per second, default 300).
+- A block is broken or placed only when the crosshair is on a visible face.
+- With `hand` on, simple blocks, logs and single slabs are clicked onto a neighbouring block.
+  Stairs, doors and other turned blocks still use BuildPrint's printer.
+- A block with no neighbour to click waits until one is built.
 
 It stops on: low food or health, death, leaving the world, no needed blocks, no usable tools,
 a BuildPrint server rule forbidding it, or nothing reachable left.
 
 ## Limits
-- Walks, steps up and drops down only. It does not pillar, bridge, swim across or open doors.
+- Walks, steps up and drops down. With Scaffold on it also pillars, bridges and builds stairs with temporary blocks,
+  then goes back and mines them. Choose the blocks in the menu under "Temp blocks...". No swimming or doors.
+- If it stops or falls partway, temporary blocks stay placed.
 - Searches 20 blocks sideways and 8 up or down.
 - Does not eat or restock.
 - Skips containers and blocks next to water or lava.
