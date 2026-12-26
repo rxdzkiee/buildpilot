@@ -11,11 +11,12 @@ public class PilotScreen extends Screen {
     @Override
     protected void init() {
         Config c = Pilot.CONFIG;
-        button(0, 0, 98, Pilot.isRunning() ? "Stop" : "Start", () -> {
+        button(0, 0, 64, Pilot.isRunning() ? "Stop" : "Start", () -> {
             if (Pilot.isRunning()) Pilot.stop("stopped by you");
             else { Pilot.start(); onClose(); }
         });
-        button(0, 102, 98, "Mob defense...", () -> minecraft.gui.setScreen(new DefenseScreen(this)));
+        button(0, 68, 64, "Defense...", () -> minecraft.gui.setScreen(new DefenseScreen(this)));
+        button(0, 136, 64, "Food...", () -> minecraft.gui.setScreen(new FoodScreen(this)));
         button(1, 0, 200, "Placing: " + (c.build ? "ON" : "OFF"), () -> c.build = !c.build);
         button(2, 0, 200, "Breaking: " + (c.breaking ? "ON" : "OFF"), () -> c.breaking = !c.breaking);
         button(3, 0, 98, "Food stop: " + c.minFood, () -> c.minFood = (c.minFood + 2) % 20);
@@ -24,8 +25,9 @@ public class PilotScreen extends Screen {
         button(5, 0, 200, "Turn speed: " + c.turnSpeed, () -> c.turnSpeed = c.turnSpeed >= 600 ? 120 : c.turnSpeed + 60);
         button(6, 0, 98, "By hand: " + (c.handPlace ? "ON" : "OFF"), () -> c.handPlace = !c.handPlace);
         button(6, 102, 98, "Scaffold: " + (c.scaffold ? "ON" : "OFF"), () -> c.scaffold = !c.scaffold);
-        button(7, 0, 98, "Temp blocks...", () -> minecraft.gui.setScreen(new BlocksScreen(this)));
-        button(7, 102, 98, "Done", this::onClose);
+        button(7, 0, 64, "Blocks...", () -> minecraft.gui.setScreen(new BlocksScreen(this)));
+        button(7, 68, 64, "More...", () -> minecraft.gui.setScreen(new MoreScreen(this)));
+        button(7, 136, 64, "Done", this::onClose);
     }
 
     private void button(int row, int dx, int w, String label, Runnable action) {

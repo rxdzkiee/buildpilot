@@ -1,57 +1,179 @@
-# BuildPilot (Minecraft 26.3, Fabric Loader 0.19.5)
+# BuildPilot
 
-## Build
-Needs JDK 25 and Gradle 9.9.4. In this folder run `gradle build`.
-The mod is `build/libs/buildpilot-1.1.0.jar`.
+A client-side Fabric mod that walks, builds and breaks along a [BuildPrint](#requirements) schematic, and keeps you fed and defended while it works.
 
-## Install
-Put it in `mods` with Fabric API and BuildPrint for 26.3.
+## Features
 
-## Use
-1. In BuildPrint, load and place a schematic. Leave BuildPrint's own Excavator OFF.
-2. Stand near the build with blocks and tools in your inventory.
-3. `/buildpilot start`, or press O for the menu.
+- **Building:** places missing blocks, corrects wrong ones and clears extras.
+- **Movement:** finds its own way, using temporary pillars, bridges and stairs that it removes afterwards.
+- **Mob defense:** melee, shield, totem and ranged weapons against hostile mobs.
+- **Auto eat:** food when hungry, golden apples when health is low.
+- **Restocking:** blocks and food from chests you mark.
+- **In-game settings:** saved between sessions.
 
-Commands: start, stop, status, gui, food <n>, health <n>, reserve <n>, place <true|false>, break <true|false>, defense <true|false>, speed <60-720>, hand <true|false>
+## Requirements
 
-## Looking, placing and breaking
-- Breaking holds your attack button, placing presses your use button, and slots are changed with number keys.
-  Set Attack, Use and Sneak to "Hold" (not "Toggle") in Controls. For items outside the hotbar it opens the inventory, points at the stack and presses a number key.
-  Do not touch the mouse while the inventory is open.
-- Blocks left to BuildPrint's printer are placed by BuildPrint, not by clicks. Use `hand true` to keep that to turned blocks.
-- The head turns toward the selected target using a consistent easing profile. `speed` sets the fastest turn (degrees per second, default 300).
-- Face selection is deterministic: it chooses a visible face requiring the least adjustment from the current view, rather than adding random aim offsets.
-- Work selection favors nearby connected tasks, corrects wrong blocks, places missing blocks from lower levels upward, and postpones unrelated extra-block cleanup.
-- A block is broken or placed only when the crosshair is on the selected visible face.
-- With `hand` on, simple blocks, logs and single slabs are clicked onto a neighbouring block.
-  Stairs, doors and other turned blocks still use BuildPrint's printer.
-- A block with no neighbour to click waits until one is built.
+| Component | Version |
+|---|---|
+| Minecraft | 26.3 |
+| Fabric Loader | 0.19.5 or newer |
+| Java | 25 |
+| Fabric API | build for 26.3 |
+| BuildPrint | build for 26.3 |
 
-It stops on: low food or health, death, leaving the world, no needed blocks, no usable tools,
-a BuildPrint server rule forbidding it, or nothing reachable left.
+## Installation
 
-## Mob defense
-Settings are under "Mob defense..." in the menu and are saved in `config/buildpilot.json`.
+Put the BuildPilot, Fabric API and BuildPrint jars in your `mods` folder.
 
-- While running, a hostile mob in sight and in range pauses building until it is dealt with.
-- Melee uses the best sword, axe, mace or trident in the hotbar, and the inventory only if the hotbar has none.
-- The shield goes in the off hand and is raised against arrows, aiming shooters and between swings.
-  Without a shield, or at low health, a totem goes there instead.
-- Ranged uses a crossbow or bow (with arrows) on mobs more than 5 blocks away. Trident throwing is off by default.
-- Never attacks players or name-tagged mobs, or the warden, wither or ender dragon.
-  Endermen, piglins, zombified piglins and spiders are left alone until they attack.
-- Fighting continues below the food and health stops; they apply once it is over.
-- Chase walks up to a mob without placing blocks. A mob it cannot get closer to is ignored for 30 seconds.
-- Does not use spears, and does not flee.
+## Quick start
 
-## Limits
-- Walks, steps up and drops down. With Scaffold on it also pillars, bridges and builds stairs with temporary blocks,
-  then goes back and mines them. Choose the blocks in the menu under "Temp blocks...". No swimming or doors.
-- If it stops or falls partway, temporary blocks stay placed.
-- Searches 20 blocks sideways and 8 up or down.
-- Does not eat or restock.
-- Skips containers and blocks next to water or lava.
-- In singleplayer, press F3+P once so it keeps running when the window loses focus.
+1. In **Controls**, set Attack, Use and Sneak to **Hold**.
+2. In BuildPrint, load and place a schematic. Leave BuildPrint's Excavator **off**.
+3. Stand near the build with blocks, tools and food in your inventory.
+4. Press **O** and choose **Start**, or run `/buildpilot start`.
 
-## Rules
-No anticheat evasion. Use it only where the server allows automation.
+BuildPilot works in Survival mode. Opening a menu pauses it. Do not move the mouse while it is using your inventory.
+
+In singleplayer, press **F3+P** once so the game keeps running when the window loses focus.
+
+## Controls
+
+| Action | Default key |
+|---|---|
+| Open menu | O |
+| Start / stop | Unbound |
+
+## Commands
+
+All commands start with `/buildpilot`.
+
+| Command | Purpose |
+|---|---|
+| `start`, `stop`, `status`, `gui` | Control the mod |
+| `place <true\|false>` | Place blocks |
+| `break <true\|false>` | Break blocks |
+| `hand <true\|false>` | Place simple blocks by clicking them into position |
+| `defense <true\|false>` | Mob defense |
+| `autoeat <true\|false>` | Auto eat |
+| `chest` | Mark or unmark the chest you are looking at |
+| `food <0-100>` | Hunger level at which to stop when out of food |
+| `health <0-100>` | Health level at which to stop or recover |
+| `reserve <0-100>` | Durability to keep on tools and weapons |
+| `speed <60-720>` | Fastest head turn, in degrees per second |
+
+## Configuration
+
+Use the in-game menu. Settings are stored in `config/buildpilot.json`. Health is counted in half hearts (20 is full).
+
+### General
+
+| Setting | Default |
+|---|---|
+| Placing / Breaking | On |
+| By hand | On |
+| Scaffold | On |
+| Temp blocks | Dirt, cobblestone, cobbled deepslate, netherrack |
+| Max temporary blocks per route | 32 |
+| Food stop | 8 |
+| Health stop | 10 |
+| Tool durability reserve | 5 |
+| Turn speed | 300 |
+
+### Defense
+
+| Setting | Default |
+|---|---|
+| Mob defense, shield, totem, ranged, chase | On |
+| Throw tridents | Off |
+| Use inventory items | On |
+| Totem replaces shield at health | 8 |
+| Detection range (4–16 blocks) | 10 |
+
+### Food
+
+| Setting | Default |
+|---|---|
+| Auto eat, golden apples, take from inventory | On |
+| Enchanted golden apples | Off |
+| Eat at hunger | 14 |
+| Golden apple at health | 10 |
+
+### More
+
+| Setting | Default |
+|---|---|
+| Swimming, doors, restock, spears, flee | On |
+| Flee at health | 6 |
+| Search range, wide / high | 20 / 8 blocks (up to 32 / 16) |
+| Break next to water | Off |
+| Break containers (contents spill) | Off |
+
+## Behaviour
+
+### Movement and cleanup
+
+- Swims on the surface and wades. Opens wooden doors and fence gates, and leaves them open.
+- Temporary blocks are remembered. A later run removes any left behind once they are in range.
+
+### Restocking
+
+- Mark chests, barrels or shulker boxes with `/buildpilot chest` or the **More...** menu.
+- Only marked containers within 64 blocks are opened.
+- When blocks or food run out, takes up to 4 stacks, walks back and carries on.
+
+### Building
+
+- Clicks only when the crosshair is on the intended block face.
+- With **By hand** on, stairs, doors and other oriented blocks are still placed by BuildPrint's printer.
+- A block with no neighbour to click waits until one exists.
+
+### Mob defense
+
+- A visible hostile mob in range pauses building until it is dealt with.
+- Uses hotbar melee weapons first. Crossbows and bows are used beyond 5 blocks and need arrows.
+- Uses a totem when there is no shield or health is low.
+- Never targets players, name-tagged mobs, wardens, withers or the ender dragon.
+- Endermen, piglins, zombified piglins and spiders are left alone until they attack.
+- A mob it cannot get closer to is ignored for 30 seconds.
+- Runs from mobs at health 6 or lower, if there is a safe way out.
+- Uses a spear only when there is no other melee weapon.
+
+### Auto eat
+
+- Also eats when hurt and too hungry to regenerate.
+- Plain food waits until a fight ends, unless you are starving. Golden apples do not wait.
+- Skips food that poisons, causes hunger or teleports, and suspicious stew.
+
+### When it stops
+
+- No food left while hungry, or low health that cannot be recovered
+- Death or leaving the world
+- Missing blocks or usable tools
+- A BuildPrint server rule forbids placing or breaking
+- Nothing reachable is left
+
+Food and health stops are held back during a fight.
+
+## Limitations
+
+- No diving, ladders or boats. Iron doors stay shut.
+- Restocks blocks and food only, not tools, arrows or totems.
+- Never breaks blocks next to lava.
+- Skips waterlogged blocks.
+- Leftover temporary blocks are removed only while breaking is on and they can be reached.
+
+## Building from source
+
+Requires JDK 25 and Gradle 9.9.4.
+
+```bash
+gradle build
+```
+
+The jar is written to `build/libs/buildpilot-1.3.0.jar`.
+
+The included GitHub Actions workflow builds every push and pull request. Pushing a `v*` tag also publishes a release.
+
+## Fair use
+
+BuildPilot makes no attempt to evade anticheat. Use it only where automation is allowed; many servers ban automated building and combat.

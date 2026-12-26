@@ -30,6 +30,7 @@ final class PathFinder {
 
     static boolean clear(Level level, BlockPos p) {
         BlockState s = level.getBlockState(p);
+        if (Pilot.CONFIG.doors && Doors.openable(s)) return true;
         if (!s.getFluidState().isEmpty() || s.is(Blocks.FIRE) || s.is(Blocks.COBWEB) || s.is(Blocks.POWDER_SNOW)) return false;
         VoxelShape shape = s.getCollisionShape(level, p);
         return shape.isEmpty() || shape.max(Direction.Axis.Y) <= 0.2;
@@ -38,12 +39,20 @@ final class PathFinder {
     private static boolean floor(Level level, BlockPos p) {
         BlockState s = level.getBlockState(p);
         if (s.is(Blocks.MAGMA_BLOCK) || s.is(Blocks.CAMPFIRE) || s.getFluidState().is(FluidTags.LAVA)) return false;
+        if (Doors.openable(s)) return false;
         VoxelShape shape = s.getCollisionShape(level, p);
         return !shape.isEmpty() && shape.max(Direction.Axis.Y) <= 1.0;
     }
 
     static boolean standable(Level level, BlockPos p) {
-        return floor(level, p.below()) && clear(level, p) && clear(level, p.above());
+        return floor(level, p.below()) && clear(level, p) && clear(level, p.above()) || swimSpot(level, p);
+    }
+
+    /** Water with air above, so the head stays out. */
+    private static boolean swimSpot(Level level, BlockPos p) {
+        return Pilot.CONFIG.swim && level.getFluidState(p).is(FluidTags.WATER)
+                && level.getBlockState(p).getCollisionShape(level, p).isEmpty() && clear(level, p.above())
+                && !level.getBlockState(p.below()).is(Blocks.MAGMA_BLOCK);
     }
 
     /**
@@ -66,7 +75,7 @@ final class PathFinder {
                 for (Node c = n; c.parent() != null; c = c.parent()) path.addFirst(c.step());
                 return path;
             }
-            boolean canPlace = n.placed() < blocks;
+            boolean canPlace = n.placed() < blocks && level.getFluidState(p).isEmpty();
 
             // Straight up: jump and put a block where the feet were.
             if (canPlace && free(level, n, p, keepFree) && clear(level, p.above()) && clear(level, p.above(2))) {

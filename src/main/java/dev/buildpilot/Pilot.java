@@ -10,6 +10,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
@@ -72,6 +73,8 @@ public final class Pilot {
         clickCooldown = 0;
         Head.rest();
         Defense.reset();
+        Eat.reset();
+        Restock.reset(mc);
         target = null;
         lastWorked = null;
         path = null;
@@ -87,6 +90,8 @@ public final class Pilot {
         running = false;
         Backpack.reset(Minecraft.getInstance());
         Defense.reset();
+        Eat.reset();
+        Restock.reset(Minecraft.getInstance());
         status = "Stopped: " + reason;
         release();
         try { BuildPrint.setPrinter(false); } catch (RuntimeException e) { System.err.println("[BuildPilot] " + e); }
@@ -142,10 +147,23 @@ public final class Pilot {
         LocalPlayer player = mc.player;
         if (player == null || mc.level == null || mc.gameMode == null || mc.level != world) { stop("left the world"); return; }
         if (!player.isAlive()) { stop("you died"); return; }
+        if (Restock.active() && Restock.tick(mc, player)) return;
+        if (Eat.tick(mc, player)) return;
         // Before the food and health stops: stopping in the middle of a fight would leave you undefended.
         if (Defense.tick(mc, player)) return;
-        if (player.getFoodData().getFoodLevel() <= CONFIG.minFood) { stop("you are hungry"); return; }
-        if (player.getHealth() <= CONFIG.minHealth) { stop("low health"); return; }
+        if (player.getFoodData().getFoodLevel() <= CONFIG.minFood && !Eat.canFeed(player) && !Backpack.active()) {
+            if (!Restock.request(mc, Eat::edible)) stop("you are hungry and have no food");
+            return;
+        }
+        if (player.getHealth() + player.getAbsorptionAmount() <= CONFIG.minHealth) {
+            if (!Eat.recovering(player)) { stop("low health"); return; }
+            // Wait here until healed, then carry on.
+            if (Backpack.active()) Backpack.tick(mc);
+            else release();
+            status = "Recovering";
+            return;
+        }
+        if ("Recovering".equals(status)) { status = "Running"; resume(); }
         if (CONFIG.breaking && startedWithTool && !hasTool(player)) { stop("no usable tools left"); return; }
         if (CONFIG.build && !BuildPrint.allows("PRINTER")) { stop("this server turned the printer off"); return; }
         if (CONFIG.breaking && !BuildPrint.allows("EASY_DESTROY")) { stop("this server turned breaking off"); return; }
@@ -155,6 +173,11 @@ public final class Pilot {
         if (placing != null) {
             if (!mc.level.getBlockState(placing.place()).canBeReplaced()) {
                 trail.addLast(placing);
+                String key = Spots.key(mc.level, placing.place());
+                if (!CONFIG.leftovers.contains(key)) {
+                    CONFIG.leftovers.add(key);
+                    CONFIG.save();
+                }
                 placing = null;
                 stepTicks = 0;
                 mc.options.keyDown.setDown(false);
@@ -165,6 +188,7 @@ public final class Pilot {
         }
         if (target != null && !stillNeeded(mc, target)) {
             release();
+            if (target.id() < 0 && mc.level.getBlockState(target.pos()).canBeReplaced()) forget(mc, target.pos());
             lastWorked = target.pos();
             target = null;
             done++;
@@ -183,7 +207,7 @@ public final class Pilot {
             stuckTicks = 0;
             if (target == null) return;
             BlockPos at = target.pos();
-            if (target.dig() && "WRONG_STATE".equals(BuildPrint.status(target.id(), at.getX(), at.getY(), at.getZ()))) {
+            if (target.dig() && target.id() >= 0 && "WRONG_STATE".equals(BuildPrint.status(target.id(), at.getX(), at.getY(), at.getZ()))) {
                 redone.add(at);
             }
         }
@@ -219,7 +243,7 @@ public final class Pilot {
     /** A route to a spot from which the wanted face can actually be seen. */
     private static Deque<PathFinder.Step> findPath(Minecraft mc, LocalPlayer player, BlockPos feet) {
         BlockPos t = target.pos();
-        String want = BuildPrint.expected(target.id(), t.getX(), t.getY(), t.getZ());
+        String want = target.id() < 0 ? null : BuildPrint.expected(target.id(), t.getX(), t.getY(), t.getZ());
         boolean dig = target.dig();
         boolean byEye = dig || CONFIG.handPlace && Faces.byHand(want);
         Predicate<BlockPos> goal = p -> {
@@ -253,8 +277,13 @@ public final class Pilot {
     /** Turns toward a cell and steps into it. True once standing there. */
     static boolean moveTo(Minecraft mc, LocalPlayer player, BlockPos to, boolean careful) {
         mc.options.keyDown.setDown(false);
+        if (!Doors.pass(mc, player, to)) {
+            mc.options.keyUp.setDown(false);
+            mc.options.keyJump.setDown(false);
+            return false;
+        }
         boolean higher = to.getY() > player.getY() + 0.6;
-        if (flatDistance(player, to) < 0.3 && Math.abs(to.getY() - player.getY()) < 0.8 && player.onGround()) {
+        if (flatDistance(player, to) < 0.3 && Math.abs(to.getY() - player.getY()) < 0.8 && (player.onGround() || player.isInWater())) {
             mc.options.keyUp.setDown(false);
             mc.options.keyJump.setDown(false);
             return true;
@@ -373,6 +402,7 @@ public final class Pilot {
         }
         BlockPos block = step.place();
         if (block == null || mc.level.getBlockState(block).canBeReplaced()) {
+            if (block != null) forget(mc, block);
             release();
             trail.pollLast();
             return;
@@ -552,11 +582,14 @@ public final class Pilot {
 
     private static boolean safeToDig(Minecraft mc, BlockPos pos) {
         BlockState s = mc.level.getBlockState(pos);
-        if (s.isAir() || s.hasBlockEntity() || !s.getFluidState().isEmpty() || s.getDestroySpeed(mc.level, pos) < 0) return false;
+        if (s.isAir() || s.hasBlockEntity() && (!CONFIG.breakContainers
+                || CONFIG.chests.contains(Spots.key(mc.level, pos))) || !s.getFluidState().isEmpty() || s.getDestroySpeed(mc.level, pos) < 0) return false;
         BlockPos feet = mc.player.blockPosition();
         if (pos.equals(feet.below()) || pos.equals(BlockPos.containing(mc.player.getX(), mc.player.getY() - 0.2, mc.player.getZ()))) return false;
         for (Direction d : Direction.values()) {
-            if (!mc.level.getFluidState(pos.relative(d)).isEmpty()) return false;
+            var fluid = mc.level.getFluidState(pos.relative(d));
+            // Lava is never opened up; water only if chosen.
+            if (!fluid.isEmpty() && !(CONFIG.breakNearWater && fluid.is(FluidTags.WATER))) return false;
         }
         return true;
     }
@@ -568,7 +601,32 @@ public final class Pilot {
         return false;
     }
 
+    private static void forget(Minecraft mc, BlockPos p) {
+        if (CONFIG.leftovers.remove(Spots.key(mc.level, p))) CONFIG.save();
+    }
+
+    private static boolean isTempState(BlockState s) {
+        return isTempBlock(new ItemStack(s.getBlock().asItem()));
+    }
+
+    /** The nearest temporary block an earlier run left behind, as a block to mine. */
+    private static Target leftover(Minecraft mc, BlockPos center) {
+        Target best = null;
+        for (String key : List.copyOf(CONFIG.leftovers)) {
+            BlockPos p = Spots.here(mc.level, key);
+            if (p == null || Math.abs(p.getX() - center.getX()) > CONFIG.searchWide
+                    || Math.abs(p.getZ() - center.getZ()) > CONFIG.searchWide
+                    || Math.abs(p.getY() - center.getY()) > CONFIG.searchHigh) continue;
+            // Already gone, replaced, or now part of the build.
+            if (!isTempState(mc.level.getBlockState(p)) || partOfBuild(p)) { forget(mc, p); continue; }
+            if (isReserved(p) || !safeToDig(mc, p)) continue;
+            if (best == null || p.distSqr(center) < best.pos().distSqr(center)) best = new Target(-1, p, true);
+        }
+        return best;
+    }
+
     private static boolean stillNeeded(Minecraft mc, Target t) {
+        if (t.id() < 0) return isTempState(mc.level.getBlockState(t.pos())) && safeToDig(mc, t.pos());
         if (!BuildPrint.ids().contains(t.id())) return false;
         BlockPos p = t.pos();
         String s = BuildPrint.status(t.id(), p.getX(), p.getY(), p.getZ());
@@ -590,9 +648,9 @@ public final class Pilot {
             if (!BuildPrint.visible(id) || !dim.equals(BuildPrint.dimension(id))) continue;
             int[] bounds = BuildPrint.bounds(id);
 
-            for (int x = Math.max(bounds[0], center.getX() - 20); x <= Math.min(bounds[3], center.getX() + 20); x++) {
-                for (int y = Math.max(bounds[1], center.getY() - 8); y <= Math.min(bounds[4], center.getY() + 8); y++) {
-                    for (int z = Math.max(bounds[2], center.getZ() - 20); z <= Math.min(bounds[5], center.getZ() + 20); z++) {
+            for (int x = Math.max(bounds[0], center.getX() - CONFIG.searchWide); x <= Math.min(bounds[3], center.getX() + CONFIG.searchWide); x++) {
+                for (int y = Math.max(bounds[1], center.getY() - CONFIG.searchHigh); y <= Math.min(bounds[4], center.getY() + CONFIG.searchHigh); y++) {
+                    for (int z = Math.max(bounds[2], center.getZ() - CONFIG.searchWide); z <= Math.min(bounds[5], center.getZ() + CONFIG.searchWide); z++) {
                         BlockPos pos = new BlockPos(x, y, z);
                         if (isReserved(pos)) continue;
 
@@ -636,12 +694,15 @@ public final class Pilot {
             }
         }
 
+        if (best == null && trail.isEmpty() && CONFIG.breaking) best = leftover(mc, center);
         if (best == null && !trail.isEmpty()) {
             retreating = true;
         } else if (best == null && !skipped.isEmpty() && done > doneAtRetry) {
             skipped.clear();
             doneAtRetry = done;
         } else if (best == null) {
+            Item need = lacking;
+            if (need != null && Restock.request(mc, s -> s.is(need))) return null;
             if (lacking != null) stop("no blocks left, need " + new ItemStack(lacking).getHoverName().getString());
             else stop("nothing reachable left nearby (" + skipped.size() + " skipped)");
         }

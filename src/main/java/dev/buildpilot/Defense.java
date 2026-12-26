@@ -39,7 +39,8 @@ final class Defense {
     private static int clock, linger, attackWait, shotWait, swapWait, stall, stashSlot = -1;
     private static int offhandRetry, pathAge;
     private static double closest;
-    private static Deque<PathFinder.Step> chase;
+    private static Deque<PathFinder.Step> chase, escape;
+    private static int escapeAge;
     /** Mobs that could not be reached or shot, and when to look at them again. */
     private static final Map<Integer, Integer> ignored = new HashMap<>();
 
@@ -47,10 +48,24 @@ final class Defense {
         engaged = fetching = totemMode = false;
         use = Use.NONE;
         target = null;
-        chase = null;
+        chase = escape = null;
+        escapeAge = 0;
         stashSlot = -1;
         linger = attackWait = shotWait = swapWait = stall = offhandRetry = 0;
         ignored.clear();
+    }
+
+    static boolean engaged() { return engaged; }
+
+    static boolean threatened(Minecraft mc, LocalPlayer player, double range) {
+        return threats(mc, player).stream().anyMatch(m -> player.distanceTo(m) <= range);
+    }
+
+    /** Puts away the shield or bow so something else can use the button. True once free. */
+    static boolean freeHands(Minecraft mc, LocalPlayer player) {
+        if (!cancelDraw(mc, player)) return false;
+        if (use == Use.BLOCK) lower(mc, player);
+        return !player.isUsingItem();
     }
 
     /** True if defense used this tick, so building must wait. */
@@ -99,6 +114,8 @@ final class Defense {
         Pilot.release();
         BuildPrint.setPrinter(false);
         engaged = true;
+        escape = null;
+        escapeAge = 10;
         anchor = player.position();
         target = null;
         stall = 0;
@@ -198,7 +215,12 @@ final class Defense {
             return;
         }
 
-        boolean inMelee = player.getEyePosition().distanceTo(nearestPoint(player, target)) <= 3.0;
+        if (Pilot.CONFIG.flee && !scaffold
+                && player.getHealth() + player.getAbsorptionAmount() <= Pilot.CONFIG.fleeHealth
+                && flee(mc, player, threats)) return;
+
+        boolean spear = holdingSpear(player);
+        boolean inMelee = player.getEyePosition().distanceTo(nearestPoint(player, target)) <= (spear ? 4.3 : 3.0);
         if (!inMelee && distance > 5 && !(aimedAt && use != Use.DRAW && shieldUp) && shoot(mc, player, threats)) {
             stopMoving(mc);
             return;
@@ -259,8 +281,10 @@ final class Defense {
 
     /** Steps back from a creeper between hits, only onto safe ground. */
     private static void backAway(Minecraft mc, LocalPlayer player, boolean scaffold, double distance, boolean charged) {
-        boolean wanted = !scaffold && !charged && distance < 3 && id(target).equals("creeper")
-                && Head.yawError(player) < 30f;
+        boolean creeper = !charged && distance < 3 && id(target).equals("creeper");
+        // A spear cannot hit something right against us.
+        boolean tooClose = holdingSpear(player) && distance < 2.2;
+        boolean wanted = !scaffold && (creeper || tooClose) && Head.yawError(player) < 30f;
         if (wanted) {
             double yaw = Math.toRadians(player.getYRot());
             BlockPos behind = BlockPos.containing(player.getX() + Math.sin(yaw), player.getY() + 0.2,
@@ -268,6 +292,28 @@ final class Defense {
             wanted = PathFinder.standable(mc.level, behind);
         }
         mc.options.keyDown.setDown(wanted);
+    }
+
+    private static boolean holdingSpear(LocalPlayer player) {
+        return id(player.getMainHandItem()).endsWith("_spear");
+    }
+
+    /** Runs to somewhere well clear of every threat. False if there is no way out. */
+    private static boolean flee(Minecraft mc, LocalPlayer player, List<Mob> threats) {
+        if (!cancelDraw(mc, player)) return true;
+        lower(mc, player);
+        if (++escapeAge >= 10) {
+            Vec3 away = player.position().subtract(target.position()).multiply(1, 0, 1).normalize().scale(16);
+            BlockPos feet = BlockPos.containing(player.getX(), player.getY() + 0.2, player.getZ());
+            escape = PathFinder.find(mc.level, feet, BlockPos.containing(player.position().add(away)),
+                    p -> threats.stream().allMatch(m -> Vec3.atBottomCenterOf(p).distanceTo(m.position()) >= 14),
+                    0, p -> false, true);
+            escapeAge = 0;
+        }
+        if (escape == null || escape.isEmpty()) return false;
+        mc.options.keyDown.setDown(false);
+        if (Pilot.moveTo(mc, player, escape.peekFirst().to(), false)) escape.pollFirst();
+        return true;
     }
 
     /** Walks toward the target without placing blocks or making drops it cannot climb back. */
@@ -304,7 +350,7 @@ final class Defense {
     }
 
     private static boolean quiet(ItemStack s) {
-        return !(s.getItem() instanceof BlockItem) && !s.is(Items.BOW) && !s.is(Items.CROSSBOW) && !s.is(Items.TRIDENT);
+        return !(s.getItem() instanceof BlockItem) && !Eat.edible(s) && !id(s).endsWith("_spear") && !s.is(Items.BOW) && !s.is(Items.CROSSBOW) && !s.is(Items.TRIDENT);
     }
 
     private static int quietSlot(LocalPlayer player) {
@@ -397,8 +443,9 @@ final class Defense {
     private static int meleeRank(ItemStack s, boolean bystanders) {
         String id = id(s);
         // A sword's sweep would also hit anything standing next to the target.
-        int kind = id.endsWith("_sword") ? (bystanders ? 1 : 4) : id.endsWith("_axe") ? 3
-                : id.equals("mace") ? 2 : id.equals("trident") ? 2 : 0;
+        int kind = id.endsWith("_sword") ? (bystanders ? 2 : 5) : id.endsWith("_axe") ? 4
+                : id.equals("mace") || id.equals("trident") ? 3
+                : Pilot.CONFIG.spears && id.endsWith("_spear") ? 1 : 0;
         if (kind == 0 || !Pilot.usable(s)) return 0;
         int material = id.startsWith("netherite") ? 6 : id.startsWith("diamond") ? 5 : id.startsWith("iron") ? 4
                 : id.startsWith("copper") ? 3 : id.startsWith("stone") ? 2 : 1;
