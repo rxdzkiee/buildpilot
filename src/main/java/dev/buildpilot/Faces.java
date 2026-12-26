@@ -1,5 +1,6 @@
 package dev.buildpilot;
 
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -40,9 +41,11 @@ final class Faces {
         return COMPLEX.stream().noneMatch(name -> Pilot.property(want, name) != null);
     }
 
+    /** The game's own crosshair target: exactly what a mouse click would act on. */
     static BlockHitResult crosshair(LocalPlayer player) {
+        if (Minecraft.getInstance().hitResult instanceof BlockHitResult hit) return hit;
         Vec3 eye = player.getEyePosition();
-        return clip(player.level(), player, eye, eye.add(player.getViewVector(1f).scale(REACH)));
+        return BlockHitResult.miss(eye, Direction.UP, BlockPos.containing(eye));
     }
 
     private static BlockHitResult clip(Level level, LocalPlayer player, Vec3 from, Vec3 to) {

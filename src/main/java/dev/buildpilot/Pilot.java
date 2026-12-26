@@ -7,15 +7,13 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
-import net.minecraft.world.InteractionHand;
-import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
@@ -42,11 +40,16 @@ public final class Pilot {
     private static PathFinder.Step current;
     private static int stepTicks;
     private static int done, doneAtRetry;
-    private static int pause, clickCooldown;
+    private static int pause, clickCooldown, placingTicks;
+    /** A temporary block that was right-clicked and has not been seen yet. */
+    private static PathFinder.Step placing;
+    private static final int NONE = -1, WAIT = 0, READY = 1;
 
     public static void frame() {
         Minecraft mc = Minecraft.getInstance();
-        if (running && mc.player != null && mc.gui.screen() == null) Head.frame(mc.player, CONFIG.turnSpeed);
+        if (!running || mc.player == null) return;
+        if (Backpack.active()) Backpack.frame(mc);
+        else if (mc.gui.screen() == null) Head.frame(mc.player, CONFIG.turnSpeed);
     }
 
     public static boolean isDigging() { return digging; }
@@ -61,6 +64,7 @@ public final class Pilot {
         trail.clear();
         retreating = false;
         current = null;
+        placing = null;
         done = 0;
         doneAtRetry = 0;
         pause = 0;
@@ -78,6 +82,7 @@ public final class Pilot {
     static void stop(String reason) {
         if (!running) return;
         running = false;
+        Backpack.reset(Minecraft.getInstance());
         status = "Stopped: " + reason;
         release();
         try { BuildPrint.setPrinter(false); } catch (RuntimeException e) { System.err.println("[BuildPilot] " + e); }
@@ -97,11 +102,17 @@ public final class Pilot {
         mc.options.keyJump.setDown(false);
         mc.options.keyShift.setDown(false);
         Head.rest();
-        if (digging && mc.gameMode != null) mc.gameMode.stopDestroyBlock();
+        Input.release(mc.options.keyUse);
+        stopDigging(mc);
+    }
+
+    private static void stopDigging(Minecraft mc) {
+        if (digging) Input.release(mc.options.keyAttack);
         digging = false;
     }
 
     static void tick(Minecraft mc) {
+        Input.endTaps();
         if (!running) return;
         try {
             run(mc);
@@ -120,8 +131,20 @@ public final class Pilot {
         if (CONFIG.breaking && startedWithTool && !hasTool(player)) { stop("no usable tools left"); return; }
         if (CONFIG.build && !BuildPrint.allows("PRINTER")) { stop("this server turned the printer off"); return; }
         if (CONFIG.breaking && !BuildPrint.allows("EASY_DESTROY")) { stop("this server turned breaking off"); return; }
+        if (Backpack.active()) { Backpack.tick(mc); return; }
         if (mc.gui.screen() != null) { release(); return; }
 
+        if (placing != null) {
+            if (!mc.level.getBlockState(placing.place()).canBeReplaced()) {
+                trail.addLast(placing);
+                placing = null;
+                stepTicks = 0;
+                mc.options.keyDown.setDown(false);
+                mc.options.keyJump.setDown(false);
+            } else if (--placingTicks <= 0) {
+                placing = null;
+            }
+        }
         if (target != null && !stillNeeded(mc, target)) {
             release();
             target = null;
@@ -197,7 +220,7 @@ public final class Pilot {
                 p -> p.equals(t) || inBuild.computeIfAbsent(p, Pilot::partOfBuild), !trail.isEmpty());
     }
 
-    private static boolean isTempBlock(ItemStack s) {
+    static boolean isTempBlock(ItemStack s) {
         return !s.isEmpty() && CONFIG.tempBlocks.contains(BuiltInRegistries.ITEM.getKey(s.getItem()).toString());
     }
 
@@ -264,7 +287,9 @@ public final class Pilot {
             aligned = true;
         }
         mc.options.keyUp.setDown(false);
-        if (!equip(mc, player, Pilot::isTempBlock)) { stop("no temporary blocks left"); return; }
+        int ready = equip(mc, player, Pilot::isTempBlock);
+        if (ready == NONE) { stop("no temporary blocks left"); return; }
+        if (ready == WAIT) { mc.options.keyDown.setDown(false); return; }
 
         switch (step.move()) {
             case PILLAR -> {
@@ -277,11 +302,11 @@ public final class Pilot {
                 // As a player would: sneak backwards to the edge, looking down at the side of the floor.
                 mc.options.keyShift.setDown(true);
                 Head.look(step.face().getOpposite().toYRot(), 81f);
-                boolean ready = player.isShiftKeyDown() && Head.yawError(player) < 8f && player.getXRot() > 77f;
+                boolean lined = player.isShiftKeyDown() && Head.yawError(player) < 8f && player.getXRot() > 77f;
                 BlockHitResult seen = Faces.crosshair(player);
                 boolean onFace = Faces.on(seen, new Faces.Spot(step.support(), step.face(), seen.getLocation()));
-                mc.options.keyDown.setDown(ready && !onFace);
-                if (!ready) return;
+                mc.options.keyDown.setDown(lined && !onFace);
+                if (!lined) return;
             }
             default -> {
                 mc.options.keyShift.setDown(Faces.needsSneak(mc.level, step.support()));
@@ -290,15 +315,10 @@ public final class Pilot {
         }
         BlockHitResult hit = Faces.crosshair(player);
         if (clickCooldown > 0 || !Faces.on(hit, new Faces.Spot(step.support(), step.face(), hit.getLocation()))) return;
-        mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit);
-        player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, false);
-        clickCooldown = 4;
-        if (!mc.level.getBlockState(step.place()).canBeReplaced()) {
-            trail.addLast(step);
-            mc.options.keyDown.setDown(false);
-            mc.options.keyJump.setDown(false);
-            stepTicks = 0;
-        }
+        Input.tap(mc.options.keyUse);
+        clickCooldown = 5;
+        placing = step;
+        placingTicks = 10;
     }
 
     /** Goes back the way we came, mining each temporary block once we are off it. */
@@ -344,20 +364,36 @@ public final class Pilot {
         breakBlock(mc, player, block, false);
     }
 
-    private static boolean equip(Minecraft mc, LocalPlayer player, Predicate<ItemStack> wanted) {
-        List<ItemStack> items = player.getInventory().getNonEquipmentItems();
-        if (wanted.test(items.get(player.getInventory().getSelectedSlot()))) return true;
-        for (int i = 0; i < items.size(); i++) {
-            if (!wanted.test(items.get(i))) continue;
-            if (i < 9) {
-                player.getInventory().setSelectedSlot(i);
-            } else {
-                mc.gameMode.handleContainerInput(player.inventoryMenu.containerId, i,
-                        player.getInventory().getSelectedSlot(), ContainerInput.SWAP, player);
-            }
-            return true;
+    /** Presses the number key for a hotbar slot; the game switches on its next tick. */
+    private static int select(Minecraft mc, LocalPlayer player, int slot) {
+        Backpack.used(slot);
+        if (player.getInventory().getSelectedSlot() == slot) return READY;
+        Input.tap(mc.options.keyHotbarSlots[slot]);
+        return WAIT;
+    }
+
+    /** Hotbar items are picked with number keys; others are first moved there through the inventory screen. */
+    private static int bringToHand(Minecraft mc, LocalPlayer player, int slot) {
+        if (slot < 9) return select(mc, player, slot);
+        release();
+        List<Predicate<ItemStack>> extras = new ArrayList<>();
+        if (CONFIG.scaffold) extras.add(Pilot::isTempBlock);
+        if (CONFIG.breaking) {
+            extras.add(x -> x.is(ItemTags.PICKAXES) && usable(x));
+            extras.add(x -> x.is(ItemTags.AXES) && usable(x));
+            extras.add(x -> x.is(ItemTags.SHOVELS) && usable(x));
         }
-        return false;
+        Backpack.fetch(mc, slot, extras);
+        return WAIT;
+    }
+
+    private static int equip(Minecraft mc, LocalPlayer player, Predicate<ItemStack> wanted) {
+        List<ItemStack> items = player.getInventory().getNonEquipmentItems();
+        if (wanted.test(items.get(player.getInventory().getSelectedSlot()))) return READY;
+        for (int i = 0; i < items.size(); i++) {
+            if (wanted.test(items.get(i))) return bringToHand(mc, player, i);
+        }
+        return NONE;
     }
 
     private static void skip() {
@@ -377,7 +413,7 @@ public final class Pilot {
     private static void breakBlock(Minecraft mc, LocalPlayer player, BlockPos pos, boolean needTool) {
         BuildPrint.setPrinter(false);
         BlockHitResult hit = Faces.crosshair(player);
-        boolean aimed = hit.getBlockPos().equals(pos);
+        boolean aimed = hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(pos);
         // Keep looking where we are while the block is still under the crosshair.
         if (!aimed || !digging) {
             Faces.Spot spot = Faces.toBreak(mc.level, player, player.getEyePosition(), pos);
@@ -386,25 +422,16 @@ public final class Pilot {
             Head.lookAt(player, spot.point());
         }
         if (!aimed) {
-            if (digging) {
-                mc.gameMode.stopDestroyBlock();
-                digging = false;
-            }
+            stopDigging(mc);
             return;
         }
         BlockState state = mc.level.getBlockState(pos);
-        if (!equipTool(mc, player, state) && needTool) { stop("no usable tool for " + state.getBlock().getName().getString()); return; }
-        dig(mc, player, pos, hit.getDirection());
-    }
-
-    private static void dig(Minecraft mc, LocalPlayer player, BlockPos pos, Direction face) {
-        if (!digging) {
-            digging = true;
-            mc.gameMode.startDestroyBlock(pos, face);
-        } else {
-            mc.gameMode.continueDestroyBlock(pos, face);
-        }
-        player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, false);
+        int ready = equipTool(mc, player, state);
+        if (ready == NONE && needTool) { stop("no usable tool for " + state.getBlock().getName().getString()); return; }
+        if (ready == WAIT) { stopDigging(mc); return; }
+        // Hold the attack button; the game does the mining and the arm swing.
+        digging = true;
+        Input.hold(mc.options.keyAttack);
     }
 
     private static void place(Minecraft mc, LocalPlayer player, BlockPos pos) {
@@ -429,13 +456,15 @@ public final class Pilot {
         if (clickCooldown > 0) return;
 
         Item item = itemFor(want);
-        InteractionHand hand = InteractionHand.MAIN_HAND;
-        if (!equip(mc, player, s -> s.is(item))) {
+        int ready = equip(mc, player, s -> s.is(item));
+        if (ready == NONE) {
+            // Only in the off hand: an empty main hand lets the right click fall through to it.
             if (!player.getOffhandItem().is(item)) { skip(); return; }
-            hand = InteractionHand.OFF_HAND;
+            ready = equip(mc, player, ItemStack::isEmpty);
+            if (ready == NONE) { skip(); return; }
         }
-        mc.gameMode.useItemOn(player, hand, hit);
-        player.swing(hand, SwingAnimation.DEFAULT, false);
+        if (ready == WAIT) return;
+        Input.tap(mc.options.keyUse);
         // If the block did not appear, try again after a moment; the next tick checks the result.
         clickCooldown = 5 + ThreadLocalRandom.current().nextInt(3);
     }
@@ -449,7 +478,7 @@ public final class Pilot {
                         || s.is(ItemTags.SHOVELS) || s.is(ItemTags.HOES)) && usable(s));
     }
 
-    private static boolean equipTool(Minecraft mc, LocalPlayer player, BlockState state) {
+    private static int equipTool(Minecraft mc, LocalPlayer player, BlockState state) {
         List<ItemStack> items = player.getInventory().getNonEquipmentItems();
         int best = -1;
         float speed = 1f;
@@ -460,19 +489,14 @@ public final class Pilot {
             if (v > speed || (best == -1 && state.requiresCorrectToolForDrops())) { best = i; speed = v; }
         }
         if (best == -1) {
-            if (state.requiresCorrectToolForDrops()) return false;
+            if (state.requiresCorrectToolForDrops()) return NONE;
+            if (!items.get(player.getInventory().getSelectedSlot()).isDamageableItem()) return READY;
             for (int i = 0; i < 9; i++) {
-                if (!items.get(i).isDamageableItem()) { player.getInventory().setSelectedSlot(i); return true; }
+                if (!items.get(i).isDamageableItem()) return select(mc, player, i);
             }
-            return false;
+            return NONE;
         }
-        if (best < 9) {
-            player.getInventory().setSelectedSlot(best);
-        } else {
-            mc.gameMode.handleContainerInput(player.inventoryMenu.containerId, best,
-                    player.getInventory().getSelectedSlot(), ContainerInput.SWAP, player);
-        }
-        return true;
+        return bringToHand(mc, player, best);
     }
 
     private static Item itemFor(String state) {

@@ -15,6 +15,10 @@ Put it in `mods` with Fabric API and BuildPrint for 26.3.
 Commands: start, stop, status, gui, food <n>, health <n>, reserve <n>, place <true|false>, break <true|false>, speed <60-720>, hand <true|false>
 
 ## Looking, placing and breaking
+- Breaking holds your attack button, placing presses your use button, and slots are changed with number keys.
+  Set Attack, Use and Sneak to "Hold" (not "Toggle") in Controls. For items outside the hotbar it opens the inventory, points at the stack and presses a number key.
+  Do not touch the mouse while the inventory is open.
+- Blocks left to BuildPrint's printer are placed by BuildPrint, not by clicks. Use `hand true` to keep that to turned blocks.
 - The head eases toward each target every frame. `speed` sets the fastest turn (degrees per second, default 300).
 - A block is broken or placed only when the crosshair is on a visible face.
 - With `hand` on, simple blocks, logs and single slabs are clicked onto a neighbouring block.
