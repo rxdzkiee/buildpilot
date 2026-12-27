@@ -1,0 +1,5 @@
+classTweaker v1 official
+
+# Expose the user's currently configured mouse/keyboard binding so native
+# KeyMapping.click(...) can enqueue input for the correct binding in 26.3.
+accessible field net/minecraft/client/KeyMapping key Lcom/mojang/blaze3d/platform/InputConstants$Key;

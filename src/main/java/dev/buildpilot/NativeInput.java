@@ -9,7 +9,7 @@ final class NativeInput {
 
     static void holdAttack(Minecraft mc) {
         if (!mc.options.keyAttack.isDown()) {
-            KeyMapping.click(mc.options.keyAttack.getKey());
+            KeyMapping.click(mc.options.keyAttack.key);
         }
         mc.options.keyAttack.setDown(true);
     }
@@ -19,16 +19,16 @@ final class NativeInput {
     }
 
     static void clickAttack(Minecraft mc) {
-        KeyMapping.click(mc.options.keyAttack.getKey());
+        KeyMapping.click(mc.options.keyAttack.key);
     }
 
     static void clickUse(Minecraft mc) {
-        KeyMapping.click(mc.options.keyUse.getKey());
+        KeyMapping.click(mc.options.keyUse.key);
     }
 
     static void holdUse(Minecraft mc) {
         if (!mc.options.keyUse.isDown()) {
-            KeyMapping.click(mc.options.keyUse.getKey());
+            KeyMapping.click(mc.options.keyUse.key);
         }
         mc.options.keyUse.setDown(true);
     }

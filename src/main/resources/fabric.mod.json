@@ -1,10 +1,21 @@
 {
   "schemaVersion": 1,
   "id": "buildpilot",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "name": "BuildPilot",
   "description": "Builds from BuildPrint schematics with smooth movement, underground site checks, survival assistance, and chest restocking.",
   "environment": "client",
-  "entrypoints": { "client": ["dev.buildpilot.BuildPilot"] },
-  "depends": { "fabricloader": ">=0.19.5", "minecraft": "~26.3", "java": ">=25", "fabric-api": "*", "buildprint": "*" }
+  "entrypoints": {
+    "client": [
+      "dev.buildpilot.BuildPilot"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.19.5",
+    "minecraft": "~26.3",
+    "java": ">=25",
+    "fabric-api": "*",
+    "buildprint": "*"
+  },
+  "accessWidener": "buildpilot.classtweaker"
 }
