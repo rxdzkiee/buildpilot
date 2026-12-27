@@ -1,11 +1,10 @@
 {
   "schemaVersion": 1,
   "id": "buildpilot",
-  "version": "1.0.0",
+  "version": "1.2.2",
   "name": "BuildPilot",
-  "description": "Walks, builds and breaks along a BuildPrint schematic.",
+  "description": "Builds from BuildPrint schematics with smooth movement, underground site checks, survival assistance, and chest restocking.",
   "environment": "client",
   "entrypoints": { "client": ["dev.buildpilot.BuildPilot"] },
-  "mixins": ["buildpilot.mixins.json"],
   "depends": { "fabricloader": ">=0.19.5", "minecraft": "~26.3", "java": ">=25", "fabric-api": "*", "buildprint": "*" }
 }

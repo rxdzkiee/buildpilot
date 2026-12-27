@@ -21,8 +21,21 @@ public class PilotScreen extends Screen {
         button(3, 102, 98, "Health stop: " + c.minHealth, () -> c.minHealth = (c.minHealth + 2) % 20);
         button(4, 0, 200, "Keep tool durability: " + c.toolReserve, () -> c.toolReserve = (c.toolReserve + 5) % 55);
         button(5, 0, 200, "Break blocks in the way: " + (c.clearPath ? "ON" : "OFF"), () -> c.clearPath = !c.clearPath);
-        button(6, 0, 200, "Done", this::onClose);
+        button(6, 0, 200, "Mob defense: " + onOff(c.autoCombat), () -> c.autoCombat = !c.autoCombat);
+        button(7, 0, 98, "Auto eat: " + onOff(c.autoEat), () -> c.autoEat = !c.autoEat);
+        button(7, 102, 98, "Auto gaps: " + onOff(c.autoGap), () -> c.autoGap = !c.autoGap);
+        button(8, 0, 98, "Auto armor: " + onOff(c.autoArmor), () -> c.autoArmor = !c.autoArmor);
+        button(8, 102, 98, "Auto shield: " + onOff(c.autoShield), () -> c.autoShield = !c.autoShield);
+        button(9, 0, 200, "Auto totem: " + onOff(c.autoTotem), () -> c.autoTotem = !c.autoTotem);
+        button(10, 0, 200, "Chest restock: " + onOff(c.autoRestock), () -> c.autoRestock = !c.autoRestock);
+        button(11, 0, 200, "Clear nearby blocks before placing: " + onOff(c.excavateFirst),
+                () -> c.excavateFirst = !c.excavateFirst);
+        button(12, 0, 200, "Cave and hole warnings: " + onOff(c.caveWarnings),
+                () -> c.caveWarnings = !c.caveWarnings);
+        button(13, 0, 200, "Done", this::onClose);
     }
+
+    private static String onOff(boolean value) { return value ? "ON" : "OFF"; }
 
     private void button(int row, int dx, int w, String label, Runnable action) {
         addRenderableWidget(Button.builder(Component.literal(label), b -> {

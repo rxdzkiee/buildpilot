@@ -13,6 +13,28 @@ public class Config {
     public int toolReserve = 5;
     /** Mine through obstacles when there is no open route. */
     public boolean clearPath = true;
+    /** Automatically defend against nearby hostile mobs. */
+    public boolean autoCombat = true;
+    /** Eat normal food when the food bar reaches minFood. */
+    public boolean autoEat = true;
+    /** Eat golden apples when health reaches minHealth. */
+    public boolean autoGap = true;
+    /** Equip the best available armor from the inventory. */
+    public boolean autoArmor = true;
+    /** Keep a shield in the offhand when health is not critical. */
+    public boolean autoShield = true;
+    /** Prefer a totem in the offhand when health is low. */
+    public boolean autoTotem = true;
+    /** Restock selected supplies when a chest-style container is opened. */
+    public boolean autoRestock = true;
+    /** Pull only schematic block types that are still missing near the player. */
+    public boolean autoRestockBlocks = true;
+    /** Restock common utility items such as arrows, torches, pearls, and ladders. */
+    public boolean autoRestockUtilities = true;
+    /** Prefer clearing nearby schematic obstructions before placing nearby blocks. */
+    public boolean excavateFirst = true;
+    /** Warn about nearby caves, hollow spaces, and vertical holes around the loaded schematic. */
+    public boolean caveWarnings = true;
 
     private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("buildpilot.json");
 

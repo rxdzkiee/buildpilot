@@ -7,12 +7,10 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
-import net.minecraft.world.InteractionHand;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
@@ -41,8 +39,10 @@ public final class Pilot {
         private int placementIndex;
         private boolean cursorReady;
         private int x, y, z, minX, minY, minZ, maxX, maxY, maxZ;
-        private Target best;
-        private double bestScore = Double.MAX_VALUE;
+        private Target bestDig;
+        private Target bestPlace;
+        private double bestDigScore = Double.MAX_VALUE;
+        private double bestPlaceScore = Double.MAX_VALUE;
         private Item lacking;
         private boolean finished;
 
@@ -55,7 +55,7 @@ public final class Pilot {
             for (int id : BuildPrint.ids()) {
                 if (!BuildPrint.visible(id) || !dimension.equals(BuildPrint.dimension(id))) continue;
                 int[] b = BuildPrint.bounds(id);
-                if (b == null || b.length < 6) continue;
+                if (b == null || b.length < 6 || b[0] > b[3] || b[1] > b[4] || b[2] > b[5]) continue;
                 placements.add(new PlacementBounds(id, b[0], b[1], b[2], b[3], b[4], b[5]));
             }
         }
@@ -139,13 +139,23 @@ public final class Pilot {
             double score = pos.distSqr(center) + (dig
                     ? -(pos.getY() - center.getY()) * 4
                     : (pos.getY() - center.getY()) * 4 + 1000);
-            if (score < bestScore) {
-                bestScore = score;
-                best = new Target(id, pos, dig);
+            if (dig && score < bestDigScore) {
+                bestDigScore = score;
+                bestDig = new Target(id, pos, true);
+            } else if (!dig && score < bestPlaceScore) {
+                bestPlaceScore = score;
+                bestPlace = new Target(id, pos, false);
             }
         }
 
-        Target best() { return best; }
+        Target best() {
+            // Excavation is a distinct local phase: do not place nearby blocks while safe
+            // schematic obstructions remain in the same player-centred search window.
+            if (CONFIG.excavateFirst && bestDig != null) return bestDig;
+            if (bestDig == null) return bestPlace;
+            if (bestPlace == null) return bestDig;
+            return bestDigScore <= bestPlaceScore ? bestDig : bestPlace;
+        }
         Item lacking() { return lacking; }
 
         boolean centeredNear(BlockPos player) {
@@ -155,8 +165,9 @@ public final class Pilot {
         }
 
         boolean bestWithinPlayerRange(BlockPos player) {
-            if (best == null) return false;
-            BlockPos p = best.pos();
+            Target currentBest = best();
+            if (currentBest == null) return false;
+            BlockPos p = currentBest.pos();
             return Math.abs(p.getX() - player.getX()) <= 20
                     && Math.abs(p.getZ() - player.getZ()) <= 20
                     && Math.abs(p.getY() - player.getY()) <= 8;
@@ -183,6 +194,7 @@ public final class Pilot {
     private static int climbTop, climbTicks;
     private static boolean descending;
     private static int done, doneAtRetry;
+    private static long lastPillarUseTick = Long.MIN_VALUE / 2;
     /** The obstacle being mined to open the way, and how long it has taken. */
     private static BlockPos obstacle;
     private static int obstacleTicks, replans;
@@ -205,6 +217,7 @@ public final class Pilot {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null) return;
         if (mc.player.hasInfiniteMaterials() || mc.player.isSpectator()) { say("Survival mode only."); return; }
+        if (!hasLoadedSchematic(mc)) return;
         skipped.clear();
         redone.clear();
         pillar.clear();
@@ -224,7 +237,8 @@ public final class Pilot {
         startedWithTool = hasTool(mc.player);
         running = true;
         status = "Running";
-        say("Started. Open any menu to pause.");
+        SiteScanner.start(mc);
+        say("Started. Nearby excavation is prioritised before placement. Open any menu to pause.");
     }
 
     static void stop(String reason) {
@@ -233,7 +247,10 @@ public final class Pilot {
         status = "Stopped: " + reason;
         targetSearch = null;
         resetRoutePlanning();
+        SiteScanner.stop();
         release();
+        SurvivalController.release(Minecraft.getInstance());
+        CombatController.release(Minecraft.getInstance());
         try { BuildPrint.setPrinter(false); } catch (RuntimeException e) { System.err.println("[BuildPilot] " + e); }
         say(status);
         if (!pillar.isEmpty()) say("You are still on a temporary pillar.");
@@ -247,9 +264,34 @@ public final class Pilot {
     private static void release() {
         Minecraft mc = Minecraft.getInstance();
         mc.options.keyUp.setDown(false);
+        mc.options.keyDown.setDown(false);
+        mc.options.keySprint.setDown(false);
         mc.options.keyJump.setDown(false);
-        if (digging && mc.gameMode != null) mc.gameMode.stopDestroyBlock();
+        mc.options.keyLeft.setDown(false);
+        mc.options.keyRight.setDown(false);
+        NativeInput.releaseAttack(mc);
+        NativeInput.releaseUse(mc);
         digging = false;
+    }
+
+    /** Pause builder movement while a consumable is being used; keep native right-click held. */
+    static void pauseForSurvival(Minecraft mc) {
+        mc.options.keyUp.setDown(false);
+        mc.options.keyDown.setDown(false);
+        mc.options.keySprint.setDown(false);
+        mc.options.keyJump.setDown(false);
+        mc.options.keyLeft.setDown(false);
+        mc.options.keyRight.setDown(false);
+        NativeInput.releaseAttack(mc);
+        digging = false;
+        try { BuildPrint.setPrinter(false); } catch (RuntimeException e) { System.err.println("[BuildPilot] " + e); }
+    }
+
+    /** Let the combat controller own movement and attack input while building is paused. */
+    static void pauseForCombat(Minecraft mc) {
+        NativeInput.releaseAttack(mc);
+        digging = false;
+        try { BuildPrint.setPrinter(false); } catch (RuntimeException e) { System.err.println("[BuildPilot] " + e); }
     }
 
     static void tick(Minecraft mc) {
@@ -266,12 +308,31 @@ public final class Pilot {
         LocalPlayer player = mc.player;
         if (player == null || mc.level == null || mc.gameMode == null || mc.level != world) { stop("left the world"); return; }
         if (!player.isAlive()) { stop("you died"); return; }
-        if (player.getFoodData().getFoodLevel() <= CONFIG.minFood) { stop("you are hungry"); return; }
-        if (player.getHealth() <= CONFIG.minHealth) { stop("low health"); return; }
+        SiteScanner.tick(mc);
+        if (mc.gui.screen() != null) {
+            release();
+            SurvivalController.release(mc);
+            CombatController.release(mc);
+            try { BuildPrint.setPrinter(false); } catch (RuntimeException e) { System.err.println("[BuildPilot] " + e); }
+            return;
+        }
+
+        // Equipment checks are deliberately throttled to keep inventory work light on slower PCs.
+        CombatController.maintainEquipment(mc);
+        if (SurvivalController.tick(mc)) return;
+        if (CombatController.tick(mc)) return;
+        if (SiteScanner.isScanning()) {
+            release();
+            try { BuildPrint.setPrinter(false); } catch (RuntimeException e) { System.err.println("[BuildPilot] " + e); }
+            status = "Inspecting nearby cave and hole hazards";
+            return;
+        }
+
+        if (player.getFoodData().getFoodLevel() <= CONFIG.minFood) { stop("you are hungry (no suitable food available)"); return; }
+        if (player.getHealth() <= CONFIG.minHealth) { stop("low health (no golden apple available)"); return; }
         if (CONFIG.breaking && startedWithTool && !hasTool(player)) { stop("no usable tools left"); return; }
         if (CONFIG.build && !BuildPrint.allows("PRINTER")) { stop("this server turned the printer off"); return; }
         if (CONFIG.breaking && !BuildPrint.allows("EASY_DESTROY")) { stop("this server turned breaking off"); return; }
-        if (mc.gui.screen() != null) { release(); return; }
 
         if (target != null && !stillNeeded(mc, target)) {
             release();
@@ -345,7 +406,9 @@ public final class Pilot {
             obstacleTicks = 0;
             lastPos = player.position();
             resetRoutePlanning();
-            status = target.dig() ? "Preparing to break a block" : "Preparing to place a block";
+            status = target.dig()
+                    ? (CONFIG.excavateFirst ? "Clearing nearby schematic space before building" : "Preparing to break a block")
+                    : "Preparing to place a block";
             BlockPos at = target.pos();
             if (target.dig() && "WRONG_STATE".equals(BuildPrint.status(target.id(), at.getX(), at.getY(), at.getZ()))) {
                 redone.add(at);
@@ -379,6 +442,41 @@ public final class Pilot {
             mc.options.keyUp.setDown(false);
             mc.options.keyJump.setDown(false);
             work(mc, player);
+        }
+    }
+
+    private static boolean hasLoadedSchematic(Minecraft mc) {
+        try {
+            String dimension = mc.level.dimension().identifier().toString();
+            BlockPos player = mc.player.blockPosition();
+            boolean loaded = false;
+            boolean nearby = false;
+            for (int id : BuildPrint.ids()) {
+                if (!BuildPrint.visible(id) || !dimension.equals(BuildPrint.dimension(id))) continue;
+                int[] b = BuildPrint.bounds(id);
+                if (b == null || b.length < 6 || b[0] > b[3] || b[1] > b[4] || b[2] > b[5]) continue;
+                loaded = true;
+                boolean intersects = b[3] >= player.getX() - 20 && b[0] <= player.getX() + 20
+                        && b[4] >= player.getY() - 8 && b[1] <= player.getY() + 8
+                        && b[5] >= player.getZ() - 20 && b[2] <= player.getZ() + 20;
+                if (intersects) {
+                    nearby = true;
+                    break;
+                }
+            }
+            if (!loaded) {
+                say("No visible, valid BuildPrint schematic was found in this dimension. Load and show a schematic before starting.");
+                return false;
+            }
+            if (!nearby) {
+                say("A schematic is loaded, but it is outside the nearby work range. Stand within 20 blocks horizontally and 8 blocks vertically, then start again.");
+                return false;
+            }
+            return true;
+        } catch (RuntimeException e) {
+            say("BuildPrint is not ready or its schematic data could not be read. Check that a compatible BuildPrint version is installed and the schematic is loaded.");
+            System.err.println("[BuildPilot] Schematic preflight failed: " + e);
+            return false;
         }
     }
 
@@ -588,19 +686,19 @@ public final class Pilot {
             return;
         }
         if (!equipClimbBlock(mc, player)) { stop("no blocks left to climb with"); return; }
-        player.setXRot(90f);
-        mc.options.keyJump.setDown(true);
         BlockPos cell = climbBase.atY(pillar.isEmpty() ? climbBase.getY() : pillar.peekLast().getY() + 1);
-        if (player.getY() >= cell.getY() + 1.0 && mc.level.getBlockState(cell).isAir()) {
-            BlockPos support = cell.below();
-            Vec3 top = new Vec3(support.getX() + 0.5, support.getY() + 1.0, support.getZ() + 0.5);
-            mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND,
-                    new BlockHitResult(top, Direction.UP, support, false));
-            player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, false);
-            if (!mc.level.getBlockState(cell).isAir()) {
-                pillar.addLast(cell);
-                climbTicks = 0;
-            }
+        BlockPos support = cell.below();
+        Vec3 top = new Vec3(support.getX() + 0.5, support.getY() + 1.0, support.getZ() + 0.5);
+        AimController.lookAt(player, top, 10.0f, 8.0f);
+        mc.options.keyJump.setDown(true);
+        if (player.getY() >= cell.getY() + 1.0 && mc.level.getBlockState(cell).isAir()
+                && isAimingAt(mc, support) && mc.level.getGameTime() - lastPillarUseTick >= 4) {
+            NativeInput.clickUse(mc);
+            lastPillarUseTick = mc.level.getGameTime();
+        }
+        if (!mc.level.getBlockState(cell).isAir()) {
+            pillar.addLast(cell);
+            climbTicks = 0;
         }
     }
 
@@ -639,15 +737,15 @@ public final class Pilot {
             stop("moved off the pillar");
             return;
         }
-        player.setXRot(90f);
+        AimController.lookAt(player, Vec3.atCenterOf(top), 10.0f, 8.0f);
         equipTool(mc, player, mc.level.getBlockState(top));
-        if (!digging) {
+        if (isAimingAt(mc, top)) {
+            NativeInput.holdAttack(mc);
             digging = true;
-            mc.gameMode.startDestroyBlock(top, Direction.UP);
         } else {
-            mc.gameMode.continueDestroyBlock(top, Direction.UP);
+            NativeInput.releaseAttack(mc);
+            digging = false;
         }
-        player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, false);
     }
 
     private static void skip() {
@@ -688,7 +786,8 @@ public final class Pilot {
             obstacle = null;
             return;
         }
-        player.setYRot((float) Math.toDegrees(Math.atan2(dz, dx)) - 90f);
+        float wantedYaw = (float) Math.toDegrees(Math.atan2(dz, dx)) - 90f;
+        AimController.lookYaw(player, wantedYaw, 12.0f);
         mc.options.keyUp.setDown(true);
         mc.options.keyJump.setDown(player.isInWater() || next.getY() > player.getY() + 0.6);
         stuckTicks = player.position().distanceToSqr(lastPos) < 0.001 ? stuckTicks + 1 : 0;
@@ -751,30 +850,27 @@ public final class Pilot {
         }
         if (++obstacleTicks > 600) { replan(); return; }
         BuildPrint.setPrinter(false);
-        Vec3 d = Vec3.atCenterOf(pos).subtract(player.getEyePosition());
-        player.setYRot((float) Math.toDegrees(Math.atan2(d.z, d.x)) - 90f);
-        player.setXRot((float) -Math.toDegrees(Math.atan2(d.y, Math.hypot(d.x, d.z))));
+        AimController.lookAt(player, Vec3.atCenterOf(pos), 9.0f, 7.0f);
         BlockState state = mc.level.getBlockState(pos);
         if (!equipTool(mc, player, state)) { replan(); return; }
-        Direction face = Direction.getApproximateNearest(-d.x, -d.y, -d.z);
-        if (!digging) {
+        if (isAimingAt(mc, pos)) {
+            NativeInput.holdAttack(mc);
             digging = true;
-            mc.gameMode.startDestroyBlock(pos, face);
         } else {
-            mc.gameMode.continueDestroyBlock(pos, face);
+            NativeInput.releaseAttack(mc);
+            digging = false;
         }
-        player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, false);
     }
 
     private static void work(Minecraft mc, LocalPlayer player) {
         Vec3 d = Vec3.atCenterOf(target.pos()).subtract(player.getEyePosition());
         if (d.length() > 4.5) { path = null; return; }
-        player.setYRot((float) Math.toDegrees(Math.atan2(d.z, d.x)) - 90f);
-        player.setXRot((float) -Math.toDegrees(Math.atan2(d.y, Math.hypot(d.x, d.z))));
+        AimController.lookAt(player, Vec3.atCenterOf(target.pos()), 9.0f, 7.0f);
         if (++workTicks > (target.dig() ? 1200 : 600)) { skip(); return; }
 
         if (!target.dig()) {
             status = "Placing block";
+            // Keep BuildPrint's supported printer integration for schematic-aware placement.
             BuildPrint.setPrinter(true);
             return;
         }
@@ -782,14 +878,17 @@ public final class Pilot {
         BuildPrint.setPrinter(false);
         BlockState state = mc.level.getBlockState(target.pos());
         if (!equipTool(mc, player, state)) { stop("no usable tool for " + state.getBlock().getName().getString()); return; }
-        Direction face = Direction.getApproximateNearest(-d.x, -d.y, -d.z);
-        if (!digging) {
+        if (isAimingAt(mc, target.pos())) {
+            NativeInput.holdAttack(mc);
             digging = true;
-            mc.gameMode.startDestroyBlock(target.pos(), face);
         } else {
-            mc.gameMode.continueDestroyBlock(target.pos(), face);
+            NativeInput.releaseAttack(mc);
+            digging = false;
         }
-        player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, false);
+    }
+
+    private static boolean isAimingAt(Minecraft mc, BlockPos pos) {
+        return mc.hitResult instanceof BlockHitResult hit && hit.getBlockPos().equals(pos);
     }
 
     private static boolean usable(ItemStack s) {
@@ -827,7 +926,7 @@ public final class Pilot {
         return true;
     }
 
-    private static Item itemFor(String state) {
+    static Item itemFor(String state) {
         if (state == null) return Items.AIR;
         int bracket = state.indexOf('[');
         String id = bracket < 0 ? state : state.substring(0, bracket);
