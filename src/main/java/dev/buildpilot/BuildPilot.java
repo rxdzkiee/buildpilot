@@ -43,18 +43,13 @@ public class BuildPilot implements ClientModInitializer {
                 literal("buildpilot")
                         .then(literal("start").executes(c -> { Pilot.start(); return 1; }))
                         .then(literal("stop").executes(c -> { Pilot.stop("stopped by you"); return 1; }))
-                        .then(literal("status").executes(c -> { Pilot.report(); return 1; }))
+                        .then(literal("status").executes(c -> { Pilot.say(Pilot.status); return 1; }))
                         .then(literal("gui").executes(c -> { openScreen = true; return 1; }))
                         .then(number("food", v -> Pilot.CONFIG.minFood = v))
                         .then(number("health", v -> Pilot.CONFIG.minHealth = v))
                         .then(number("reserve", v -> Pilot.CONFIG.toolReserve = v))
-                        .then(literal("speed").then(argument("value", IntegerArgumentType.integer(60, 720)).executes(c -> {
-                            Pilot.CONFIG.turnSpeed = IntegerArgumentType.getInteger(c, "value");
-                            Pilot.CONFIG.save();
-                            return 1;
-                        })))
-                        .then(literal("hand").then(argument("on", BoolArgumentType.bool()).executes(c -> {
-                            Pilot.CONFIG.handPlace = BoolArgumentType.getBool(c, "on");
+                        .then(literal("clearpath").then(argument("on", BoolArgumentType.bool()).executes(c -> {
+                            Pilot.CONFIG.clearPath = BoolArgumentType.getBool(c, "on");
                             Pilot.CONFIG.save();
                             return 1;
                         })))
@@ -63,29 +58,6 @@ public class BuildPilot implements ClientModInitializer {
                             Pilot.CONFIG.save();
                             return 1;
                         })))
-                        .then(literal("defense").then(argument("on", BoolArgumentType.bool()).executes(c -> {
-                            Pilot.CONFIG.defense = BoolArgumentType.getBool(c, "on");
-                            Pilot.CONFIG.save();
-                            return 1;
-                        })))
-                        .then(literal("autoeat").then(argument("on", BoolArgumentType.bool()).executes(c -> {
-                            Pilot.CONFIG.autoEat = BoolArgumentType.getBool(c, "on");
-                            Pilot.CONFIG.save();
-                            return 1;
-                        })))
-                        .then(literal("lowend").then(argument("on", BoolArgumentType.bool()).executes(c -> {
-                            Pilot.CONFIG.lowEnd = BoolArgumentType.getBool(c, "on");
-                            Pilot.CONFIG.save();
-                            Pilot.say("Low-end mode " + (Pilot.CONFIG.lowEnd ? "on" : "off"));
-                            return 1;
-                        })))
-                        .then(literal("natural").then(argument("on", BoolArgumentType.bool()).executes(c -> {
-                            Pilot.CONFIG.natural = BoolArgumentType.getBool(c, "on");
-                            Pilot.CONFIG.save();
-                            Pilot.say("Natural pacing " + (Pilot.CONFIG.natural ? "on" : "off"));
-                            return 1;
-                        })))
-                        .then(literal("chest").executes(c -> { Restock.mark(); return 1; }))
                         .then(literal("break").then(argument("on", BoolArgumentType.bool()).executes(c -> {
                             Pilot.CONFIG.breaking = BoolArgumentType.getBool(c, "on");
                             Pilot.CONFIG.save();

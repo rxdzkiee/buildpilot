@@ -11,117 +11,132 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 import java.util.*;
 import java.util.function.Predicate;
 
-/** A* search: walk, step, drop, and pillar, bridge or stair up with temporary blocks. */
+/** Incremental A* path search for walking, stepping, dropping, and optionally clearing obstacles. */
 final class PathFinder {
-    enum Move { WALK, PILLAR, BRIDGE, STAIR }
+    private static final int MINE_COST = 4;
+    private static final long SEARCH_BUDGET_NANOS = 1_500_000L;
 
-    /** One move. For all but WALK, a temporary block goes at place, clicked onto face of support. */
-    record Step(BlockPos from, BlockPos to, Move move, BlockPos place, BlockPos support, Direction face) {}
-
-    private record Node(BlockPos pos, Node parent, Step step, int cost, int placed, double score) {}
-
-    /** A placed block costs as much as this many steps, so walking is preferred. */
-    private static final int PLACE_COST = 3;
-    private static final int MAX_VISITED = 8000;
+    private record Node(BlockPos pos, Node parent, int cost, double score) {}
 
     /**
-     * Incremental A*: a bounded number of nodes are expanded each client tick. The previous
-     * synchronous implementation could evaluate thousands of world positions in one tick.
+     * A search is advanced in small batches by the client tick. This avoids doing thousands of
+     * block lookups in one frame on low-end systems.
      */
     static final class Search {
         private final Level level;
-        private final BlockPos start;
         private final BlockPos target;
         private final Predicate<BlockPos> goal;
-        private final int blocks;
-        private final Predicate<BlockPos> keepFree;
-        private final boolean reversible;
-        private final PriorityQueue<Node> open = new PriorityQueue<>(Comparator.comparingDouble(Node::score));
+        private final Predicate<BlockPos> breakable;
+        private final int visitLimit;
+        private final PriorityQueue<Node> open = new PriorityQueue<>(
+                Comparator.comparingDouble(Node::score).thenComparingInt(Node::cost));
         private final Map<BlockPos, Integer> best = new HashMap<>();
+        private final Map<BlockPos, Boolean> floorCache = new HashMap<>();
+        private final Map<BlockPos, Boolean> clearCache = new HashMap<>();
         private int visited;
-        private boolean done;
-        private Deque<Step> result;
+        private boolean finished;
+        private Deque<BlockPos> result;
 
         private Search(Level level, BlockPos start, BlockPos target, Predicate<BlockPos> goal,
-                       int blocks, Predicate<BlockPos> keepFree, boolean reversible) {
+                       Predicate<BlockPos> breakable) {
             this.level = level;
-            this.start = start.immutable();
             this.target = target;
             this.goal = goal;
-            this.blocks = blocks;
-            this.keepFree = keepFree;
-            this.reversible = reversible;
-            open.add(new Node(start, null, null, 0, 0, 0));
+            this.breakable = breakable;
+            this.visitLimit = breakable == null ? 5000 : 8000;
+            open.add(new Node(start, null, 0, 0));
             best.put(start, 0);
         }
 
-        boolean startedAt(BlockPos pos) { return start.equals(pos); }
-
-        /** Returns true when complete; a null result means no route was found. */
+        /** Returns true when the search has completed; otherwise more work remains next tick. */
         boolean advance(int nodeBudget) {
-            if (done) return true;
-            int expanded = 0;
-            while (!open.isEmpty() && expanded < nodeBudget && visited < MAX_VISITED) {
-                Node n = open.poll();
+            if (finished) return true;
+            int processed = 0;
+            long started = System.nanoTime();
+            while (!open.isEmpty() && processed < nodeBudget && visited < visitLimit
+                    && System.nanoTime() - started < SEARCH_BUDGET_NANOS) {
+                Node node = open.poll();
+                processed++;
+                Integer known = best.get(node.pos());
+                if (known == null || node.cost() > known) continue;
+
                 visited++;
-                expanded++;
-                BlockPos p = n.pos();
-                if (n.cost() > best.get(p)) continue;
-                if (goal.test(p)) {
-                    Deque<Step> path = new ArrayDeque<>();
-                    for (Node c = n; c.parent() != null; c = c.parent()) path.addFirst(c.step());
-                    result = path;
-                    done = true;
+                BlockPos pos = node.pos();
+                if (goal.test(pos)) {
+                    result = buildPath(node);
+                    finished = true;
                     return true;
                 }
-                boolean canPlace = n.placed() < blocks && level.getFluidState(p).isEmpty();
 
-                // Straight up: jump and put a block where the feet were.
-                if (canPlace && free(level, n, p, keepFree) && clear(level, p.above()) && clear(level, p.above(2))) {
-                    add(open, best, n, new Step(p, p.above(), Move.PILLAR, p, p.below(), Direction.UP), target);
-                }
-                for (Direction d : Direction.Plane.HORIZONTAL) {
-                    BlockPos side = p.relative(d);
+                for (Direction direction : Direction.Plane.HORIZONTAL) {
+                    BlockPos side = pos.relative(direction);
                     for (int dy = 1; dy >= -2; dy--) {
                         BlockPos next = side.above(dy);
-                        if (dy == -2 && (reversible || n.placed() > 0)) continue;
-                        if (!standable(level, next) || occupied(n, next) || occupied(n, next.above())) continue;
-                        if (dy == 1 && !clear(level, p.above(2))) continue;
-                        if (dy < 0 && (!clear(level, side) || !clear(level, side.above()))) continue;
-                        add(open, best, n, new Step(p, next, Move.WALK, null, null, null), target);
-                    }
-                    if (!canPlace) continue;
-                    // Bridge: extend the floor by clicking the side of the block underfoot.
-                    if (free(level, n, side.below(), keepFree) && clear(level, side) && clear(level, side.above())) {
-                        add(open, best, n, new Step(p, side, Move.BRIDGE, side.below(), p.below(), d), target);
-                    }
-                    // Stair: put a block in front and jump onto it.
-                    if (free(level, n, side, keepFree) && floor(level, side.below()) && clear(level, side.above())
-                            && clear(level, side.above(2)) && clear(level, p.above(2))) {
-                        add(open, best, n, new Step(p, side.above(), Move.STAIR, side, side.below(), Direction.UP), target);
+                        if (!floorCache.computeIfAbsent(next, p -> PathFinder.floor(level, p))) continue;
+
+                        int passageCost = passageCost(pos, next);
+                        if (passageCost < 0) continue;
+                        int nextCost = node.cost() + 1 + passageCost;
+                        if (nextCost >= best.getOrDefault(next, Integer.MAX_VALUE)) continue;
+
+                        best.put(next, nextCost);
+                        double score = nextCost + Math.sqrt(next.distSqr(target));
+                        open.add(new Node(next, node, nextCost, score));
                     }
                 }
             }
-            if (open.isEmpty() || visited >= MAX_VISITED) done = true;
-            return done;
+
+            if (open.isEmpty() || visited >= visitLimit) finished = true;
+            return finished;
         }
 
-        Deque<Step> result() {
-            return result == null ? null : new ArrayDeque<>(result);
+        boolean isFinished() { return finished; }
+        Deque<BlockPos> result() { return result == null ? null : new ArrayDeque<>(result); }
+
+        private int passageCost(BlockPos from, BlockPos to) {
+            int cost = 0;
+            if (to.getY() > from.getY()) {
+                int cellCost = cellCost(from.above(2));
+                if (cellCost < 0) return -1;
+                cost += cellCost;
+            }
+            for (int y = from.getY() + 1; y > to.getY() + 1; y--) {
+                int cellCost = cellCost(new BlockPos(to.getX(), y, to.getZ()));
+                if (cellCost < 0) return -1;
+                cost += cellCost;
+            }
+            int headCost = cellCost(to.above());
+            if (headCost < 0) return -1;
+            cost += headCost;
+            int feetCost = cellCost(to);
+            if (feetCost < 0) return -1;
+            return cost + feetCost;
         }
+
+        private int cellCost(BlockPos pos) {
+            boolean clear = clearCache.computeIfAbsent(pos, p -> PathFinder.clear(level, p));
+            if (clear) return 0;
+            return breakable != null && breakable.test(pos) ? MINE_COST : -1;
+        }
+
+        private static Deque<BlockPos> buildPath(Node node) {
+            Deque<BlockPos> path = new ArrayDeque<>();
+            for (Node current = node; current.parent() != null; current = current.parent()) {
+                path.addFirst(current.pos());
+            }
+            return path;
+        }
+    }
+
+    static Search search(Level level, BlockPos start, BlockPos target, Predicate<BlockPos> breakable) {
+        return search(level, start, target,
+                p -> inReach(p, target) && !p.equals(target)
+                        && !p.above().equals(target) && !p.below().equals(target), breakable);
     }
 
     static Search search(Level level, BlockPos start, BlockPos target, Predicate<BlockPos> goal,
-                         int blocks, Predicate<BlockPos> keepFree, boolean reversible) {
-        return new Search(level, start, target, goal, blocks, keepFree, reversible);
-    }
-
-    /** Retained for callers that need a synchronous search; BuildPilot uses Search.advance instead. */
-    static Deque<Step> find(Level level, BlockPos start, BlockPos target, Predicate<BlockPos> goal,
-                            int blocks, Predicate<BlockPos> keepFree, boolean reversible) {
-        Search search = search(level, start, target, goal, blocks, keepFree, reversible);
-        while (!search.advance(512)) { /* synchronous compatibility path */ }
-        return search.result();
+                         Predicate<BlockPos> breakable) {
+        return new Search(level, start, target, goal, breakable);
     }
 
     static boolean inReach(BlockPos feet, BlockPos target) {
@@ -129,62 +144,38 @@ final class PathFinder {
                 .distanceTo(Vec3.atCenterOf(target)) <= 4.0;
     }
 
-    static boolean clear(Level level, BlockPos p) {
-        BlockState s = level.getBlockState(p);
-        if (Pilot.CONFIG.doors && Doors.openable(s)) return true;
-        if (!s.getFluidState().isEmpty() || s.is(Blocks.FIRE) || s.is(Blocks.COBWEB) || s.is(Blocks.POWDER_SNOW)) return false;
-        VoxelShape shape = s.getCollisionShape(level, p);
+    static boolean clear(Level level, BlockPos pos) {
+        BlockState state = level.getBlockState(pos);
+        if (!state.getFluidState().isEmpty() || state.is(Blocks.FIRE)
+                || state.is(Blocks.COBWEB) || state.is(Blocks.POWDER_SNOW)) return false;
+        VoxelShape shape = state.getCollisionShape(level, pos);
         return shape.isEmpty() || shape.max(Direction.Axis.Y) <= 0.2;
     }
 
-    private static boolean floor(Level level, BlockPos p) {
-        BlockState s = level.getBlockState(p);
-        if (s.is(Blocks.MAGMA_BLOCK) || s.is(Blocks.CAMPFIRE) || s.getFluidState().is(FluidTags.LAVA)) return false;
-        if (Doors.openable(s)) return false;
-        VoxelShape shape = s.getCollisionShape(level, p);
+    /** True when a cell has a safe supporting block underneath it. */
+    static boolean floor(Level level, BlockPos pos) {
+        BlockPos below = pos.below();
+        BlockState floor = level.getBlockState(below);
+        if (floor.is(Blocks.MAGMA_BLOCK) || floor.is(Blocks.CAMPFIRE)
+                || floor.getFluidState().is(FluidTags.LAVA)) return false;
+        VoxelShape shape = floor.getCollisionShape(level, below);
         return !shape.isEmpty() && shape.max(Direction.Axis.Y) <= 1.0;
     }
 
-    static boolean standable(Level level, BlockPos p) {
-        return floor(level, p.below()) && clear(level, p) && clear(level, p.above()) || swimSpot(level, p);
+    static boolean standable(Level level, BlockPos pos) {
+        return floor(level, pos) && clear(level, pos) && clear(level, pos.above());
     }
 
-    /** Water with air above, so the head stays out. */
-    private static boolean swimSpot(Level level, BlockPos p) {
-        return Pilot.CONFIG.swim && level.getFluidState(p).is(FluidTags.WATER)
-                && level.getBlockState(p).getCollisionShape(level, p).isEmpty() && clear(level, p.above())
-                && !level.getBlockState(p.below()).is(Blocks.MAGMA_BLOCK);
-    }
-
-    private static void add(PriorityQueue<Node> open, Map<BlockPos, Integer> best, Node n, Step step, BlockPos target) {
-        int placing = step.move() == Move.WALK ? 0 : 1;
-        int cost = n.cost() + 1 + placing * PLACE_COST;
-        if (cost >= best.getOrDefault(step.to(), Integer.MAX_VALUE)) return;
-        best.put(step.to(), cost);
-        open.add(new Node(step.to(), n, step, cost, n.placed() + placing,
-                cost + estimate(step.to(), target)));
-    }
-
-    /**
-     * Counts the climb that temporary blocks will have to cover, so the search heads upwards
-     * instead of using up its limit walking around below a high target.
-     */
-    private static double estimate(BlockPos from, BlockPos target) {
-        double flat = Math.hypot(target.getX() - from.getX(), target.getZ() - from.getZ());
-        int climb = Math.max(0, target.getY() - from.getY() - 3);
-        return flat + climb * (1 + PLACE_COST);
-    }
-
-    private static boolean free(Level level, Node n, BlockPos p, Predicate<BlockPos> keepFree) {
-        BlockState s = level.getBlockState(p);
-        return s.canBeReplaced() && s.getFluidState().isEmpty() && !occupied(n, p) && !keepFree.test(p);
-    }
-
-    /** True if an earlier move on this route puts a block there. */
-    private static boolean occupied(Node n, BlockPos p) {
-        for (Node c = n; c.parent() != null; c = c.parent()) {
-            if (p.equals(c.step().place())) return true;
+    /** The cells a player passes through while moving between adjacent route nodes. */
+    static List<BlockPos> passage(BlockPos from, BlockPos to) {
+        List<BlockPos> cells = new ArrayList<>(4);
+        if (to.getY() > from.getY()) cells.add(from.above(2));
+        for (int y = from.getY() + 1; y > to.getY() + 1; y--) {
+            cells.add(new BlockPos(to.getX(), y, to.getZ()));
         }
-        return false;
+        cells.add(to.above());
+        cells.add(to);
+        return cells;
     }
+
 }
