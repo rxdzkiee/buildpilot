@@ -121,6 +121,22 @@ BuildPilot takes block positions from BuildPrint's blueprint data and works thro
 
 For each position it still asks BuildPrint whether the block is already right. It keeps its place, so this does not start over after every block. Positions outside the range setting are passed over. If anything changed during a pass, it goes through the blueprint once more.
 
+## Restocking
+
+Mark chests, barrels or shulker boxes with **Mark looked-at chest** or `/buildpilot chest`. In Survival, when something runs low, BuildPilot walks to the nearest marked chest within 64 blocks, takes what it can, tries others if still short, and walks back.
+
+| Supply | Restocks below | Fills to about |
+|---|---|---|
+| Blocks the build needs | you run out | 192 |
+| Temporary blocks | 16 | 64 |
+| Food | 8 | 32 |
+| Golden apples | 2 | 8 |
+| Pickaxe, axe, shovel, sword, shield | none usable | 1 |
+| Totems | 1 | 3 |
+| Arrows (if you carry a bow or crossbow) | 16 | 64 |
+
+Food, weapons and the rest follow your settings: with auto-eat or defense off, they are not fetched. A full stack is taken at a time, so amounts can go over. One trip takes at most 12 stacks. Anything the chests do not have is not asked for again until you restart. Armor, fireworks and potions are not restocked.
+
 ## Climbing
 
 To reach high blocks, BuildPilot pillars, bridges or builds steps with temporary blocks, then removes them. Carry dirt, cobblestone, cobbled deepslate or netherrack. In Creative they must be in your hotbar. Up to 32 can be in place at once (`maxTemp` in the config). While flying in Creative it flies instead.
@@ -201,7 +217,7 @@ Requires JDK 25 and Gradle 9.9.4.
 gradle build
 ```
 
-The jar is written to `build/libs/buildpilot-1.9.0.jar`.
+The jar is written to `build/libs/buildpilot-1.10.0.jar`.
 
 The included GitHub Actions workflow builds every push and pull request. Pushing a `v*` tag also publishes a release.
 
@@ -262,3 +278,7 @@ BuildPilot makes no attempt to evade anticheat. Use it only where automation is 
 ## Changes in 1.9.0
 
 - Block positions now come from BuildPrint's blueprint data, in layer and row order. The nearby search was removed.
+
+## Changes in 1.10.0
+
+- Restocking now covers temporary blocks, food, golden apples, tools, sword, shield, totems and arrows, as well as building blocks.

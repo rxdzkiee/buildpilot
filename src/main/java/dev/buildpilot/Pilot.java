@@ -42,7 +42,8 @@ public final class Pilot {
     private static int workTicks, replans, barTicks;
     /** The target's block when it was chosen, to tell real progress from a target that just lapsed. */
     private static BlockState targetBefore;
-    private static Item lacking;
+    /** Blocks the build needs that are not in the inventory. */
+    static final Set<Item> lacking = new HashSet<>();
     /** Blocks that should be broken but are protected (water, lava, containers, underfoot). */
     private static final Set<BlockPos> protectedBlocks = new HashSet<>();
     /** Missing blocks with no neighbour to click against. */
@@ -98,7 +99,7 @@ public final class Pilot {
         path = null;
         pathSearch = null;
         plan = null;
-        lacking = null;
+        lacking.clear();
         warned = false;
         flyingGoal = null;
         barTicks = 0;
@@ -125,7 +126,7 @@ public final class Pilot {
     private static void followLayers() {
         if (!Layers.refresh()) return;
         plan = null;
-        lacking = null;
+        lacking.clear();
         protectedBlocks.clear();
         unsupported.clear();
         flyingGoal = null;
@@ -239,7 +240,7 @@ public final class Pilot {
             // Before the food and health stops: stopping in the middle of a fight would leave you undefended.
             if (Defense.tick(mc, player)) return;
             if (player.getFoodData().getFoodLevel() <= CONFIG.minFood && !Eat.canFeed(player) && !Backpack.active()) {
-                if (!Restock.request(mc, Eat::edible)) stop("you are hungry and have no food");
+                if (!Restock.request(mc)) stop("you are hungry and have no food");
                 return;
             }
             if (player.getHealth() + player.getAbsorptionAmount() <= CONFIG.minHealth) {
@@ -251,7 +252,10 @@ public final class Pilot {
                 return;
             }
             if ("Recovering".equals(status)) { status = "Running"; resume(); }
-            if (CONFIG.breaking && startedWithTool && !hasTool(player)) { stop("no usable tools left"); return; }
+            if (CONFIG.breaking && startedWithTool && !hasTool(player) && !Backpack.active()) {
+                if (!Restock.request(mc)) stop("no usable tools left");
+                return;
+            }
         }
         if (CONFIG.build && !BuildPrint.allows("PRINTER")) { stop("this server turned the printer off"); return; }
         if (CONFIG.breaking && !BuildPrint.allows("EASY_DESTROY")) { stop("this server turned breaking off"); return; }
@@ -293,6 +297,8 @@ public final class Pilot {
 
         if (target == null) {
             if (pause > 0) { pause--; return; }
+            // Between blocks is a good moment to top up.
+            if (!isCreative && trail.isEmpty() && Restock.request(mc)) return;
             target = nextTarget(mc);
             path = null;
             flyingGoal = null;
@@ -903,7 +909,7 @@ public final class Pilot {
             Item item = itemFor(expected);
             if (item == Items.AIR) return null;
             if (!has(mc.player, item)) {
-                lacking = item;
+                lacking.add(item);
                 return null;
             }
             if (CONFIG.handPlace && Faces.byHand(expected) && !hasSupport(mc, pos)) {
@@ -919,7 +925,7 @@ public final class Pilot {
         if (plan == null) {
             protectedBlocks.clear();
             unsupported.clear();
-            lacking = null;
+            lacking.clear();
             doneAtPass = done;
             plan = new Plan(mc);
         }
@@ -941,14 +947,11 @@ public final class Pilot {
         } else if (done > doneAtPass) {
             // Something changed, so blocks passed over may be possible now.
             skipped.clear();
-        } else if (lacking != null) {
-            Item need = lacking;
-            if (creative(mc.player)) {
-                stop("Creative inventory is missing " + new ItemStack(need).getHoverName().getString()
-                        + "; add the required block to your hotbar");
-            } else if (!Restock.request(mc, item -> item.is(need))) {
-                stop("no blocks left, need " + new ItemStack(need).getHoverName().getString());
-            }
+        } else if (!lacking.isEmpty()) {
+            String names = String.join(", ", lacking.stream()
+                    .map(item -> new ItemStack(item).getHoverName().getString()).toList());
+            if (creative(mc.player)) stop("Creative hotbar is missing " + names);
+            else if (!Restock.request(mc)) stop("no blocks left, need " + names);
         } else if (problem != null) {
             stop(problem);
         } else if (noBuild) {

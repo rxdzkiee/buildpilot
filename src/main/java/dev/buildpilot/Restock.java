@@ -15,18 +15,19 @@ import net.minecraft.world.phys.Vec3;
 import java.util.*;
 import java.util.function.Predicate;
 
-/** Fetches blocks or food from chests the player has marked, and only from those. */
+/** Fetches supplies from chests the player has marked, and only from those. */
 final class Restock {
     private enum Phase { IDLE, WALK, OPEN, TAKE, RETURN }
 
-    private static final int MAX_STACKS = 4;
+    private static final int MAX_STACKS = 12;
     private static Phase phase = Phase.IDLE;
-    private static Predicate<ItemStack> wanted;
     private static BlockPos chest;
     /** Where building was left off, to walk back to. */
     private static BlockPos home;
     private static Deque<PathFinder.Step> path;
     private static final Set<BlockPos> tried = new HashSet<>();
+    /** Supplies the chests could not fill; not asked for again until the next start. */
+    private static final Set<String> unavailable = new HashSet<>();
     private static int age, wait, taken;
 
     static boolean active() { return phase != Phase.IDLE; }
@@ -49,6 +50,7 @@ final class Restock {
     static void reset(Minecraft mc) {
         abandon(mc);
         home = null;
+        unavailable.clear();
     }
 
     /** Gives up the current trip but remembers where building was. */
@@ -58,9 +60,20 @@ final class Restock {
         tried.clear();
     }
 
-    /** Starts a trip to the nearest marked chest not yet tried. False if there is none. */
-    static boolean request(Minecraft mc, Predicate<ItemStack> items) {
+    /** Starts a trip if anything is running low and a marked chest is near. */
+    static boolean request(Minecraft mc) {
         if (!Pilot.CONFIG.restock || Pilot.onScaffold() || mc.player.getInventory().getFreeSlot() < 0) return false;
+        List<Supplies.Need> low = Supplies.all(mc.player).stream()
+                .filter(n -> !unavailable.contains(n.name()) && n.count(mc.player) < n.low()).toList();
+        if (low.isEmpty() || !headFor(mc)) return false;
+        if (home == null) home = mc.player.blockPosition();
+        taken = 0;
+        Pilot.say("Restocking: " + String.join(", ", low.stream().map(Supplies.Need::name).toList()));
+        return true;
+    }
+
+    /** Sets off to the nearest marked chest not yet tried. False if there is none. */
+    private static boolean headFor(Minecraft mc) {
         BlockPos best = null;
         for (String key : Pilot.CONFIG.chests) {
             BlockPos p = Spots.here(mc.level, key);
@@ -72,14 +85,49 @@ final class Restock {
         if (best == null) return false;
         Pilot.release();
         BuildPrint.setPrinter(false);
-        if (home == null) home = mc.player.blockPosition();
-        wanted = items;
         chest = best;
         path = null;
-        age = wait = taken = 0;
+        age = wait = 0;
         phase = Phase.WALK;
         Pilot.status = "Restocking";
         return true;
+    }
+
+    /** True while any wanted supply is not yet full. */
+    private static boolean anyShort(LocalPlayer player) {
+        return Supplies.all(player).stream()
+                .anyMatch(n -> !unavailable.contains(n.name()) && n.count(player) < n.full());
+    }
+
+    /** Moves one more stack of something that is short. False if this chest has nothing more for us. */
+    private static boolean takeOne(Minecraft mc, LocalPlayer player) {
+        if (taken >= MAX_STACKS || player.getInventory().getFreeSlot() < 0) return false;
+        for (Supplies.Need need : Supplies.all(player)) {
+            if (need.count(player) >= need.full()) continue;
+            for (Slot slot : player.containerMenu.slots) {
+                if (slot.container == player.getInventory() || slot.getItem().isEmpty()
+                        || !need.item().test(slot.getItem())) continue;
+                mc.gameMode.handleContainerInput(player.containerMenu.containerId, slot.index, 0,
+                        ContainerInput.QUICK_MOVE, player);
+                taken++;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** No more chests to try: note what is missing and walk back. */
+    private static void goHome(Minecraft mc) {
+        List<String> missing = Supplies.all(mc.player).stream()
+                .filter(n -> !unavailable.contains(n.name()) && n.count(mc.player) < n.low())
+                .map(Supplies.Need::name).toList();
+        unavailable.addAll(missing);
+        if (!missing.isEmpty()) Pilot.say("Not found in your chests: " + String.join(", ", missing));
+        tried.clear();
+        path = null;
+        age = 0;
+        wait = 5;
+        phase = Phase.RETURN;
     }
 
     private static boolean chestOpen(Minecraft mc) {
@@ -122,23 +170,14 @@ final class Restock {
             }
             case TAKE -> {
                 if (!chestOpen(mc)) return next(mc);
-                if (taken < MAX_STACKS && player.getInventory().getFreeSlot() >= 0) {
-                    for (Slot slot : player.containerMenu.slots) {
-                        if (slot.container == player.getInventory() || !wanted.test(slot.getItem())) continue;
-                        mc.gameMode.handleContainerInput(player.containerMenu.containerId, slot.index, 0,
-                                ContainerInput.QUICK_MOVE, player);
-                        taken++;
-                        wait = 4;
-                        return true;
-                    }
+                if (takeOne(mc, player)) {
+                    wait = 4;
+                    return true;
                 }
                 Input.screenPress(mc.options.keyInventory);
-                if (taken == 0) return next(mc);
-                tried.clear();
-                path = null;
-                age = 0;
+                tried.add(chest);
+                if (!anyShort(player) || taken >= MAX_STACKS || !headFor(mc)) goHome(mc);
                 wait = 5;
-                phase = Phase.RETURN;
             }
             case RETURN -> walkHome(mc, player);
             default -> { }
@@ -163,14 +202,13 @@ final class Restock {
         Pilot.status = "Running";
     }
 
-    /** This chest was no help; try another, or give up so the usual stop applies. */
+    /** This chest was no help; try another, or go back. */
     private static boolean next(Minecraft mc) {
         if (chestOpen(mc)) Input.screenPress(mc.options.keyInventory);
         tried.add(chest);
-        phase = Phase.IDLE;
-        Pilot.release();
-        Pilot.resume();
-        return false;
+        if (!headFor(mc)) goHome(mc);
+        wait = 5;
+        return true;
     }
 
     private static void walk(Minecraft mc, LocalPlayer player) {
