@@ -1,10 +1,16 @@
 {
   "schemaVersion": 1,
   "id": "buildpilot",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "name": "BuildPilot",
   "description": "Builds from BuildPrint schematics with smooth movement, underground site checks, survival assistance, and chest restocking.",
   "environment": "client",
+  "mixins": [
+    {
+      "config": "buildpilot.mixins.json",
+      "environment": "client"
+    }
+  ],
   "entrypoints": {
     "client": [
       "dev.buildpilot.BuildPilot"
@@ -16,6 +22,5 @@
     "java": ">=25",
     "fabric-api": "*",
     "buildprint": "*"
-  },
-  "accessWidener": "buildpilot.classtweaker"
+  }
 }

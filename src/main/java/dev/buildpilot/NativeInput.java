@@ -1,5 +1,6 @@
 package dev.buildpilot;
 
+import dev.buildpilot.mixin.KeyMappingAccessor;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 
@@ -9,7 +10,7 @@ final class NativeInput {
 
     static void holdAttack(Minecraft mc) {
         if (!mc.options.keyAttack.isDown()) {
-            KeyMapping.click(mc.options.keyAttack.key);
+            KeyMapping.click(((KeyMappingAccessor) (Object) mc.options.keyAttack).getBuildPilotBoundKey());
         }
         mc.options.keyAttack.setDown(true);
     }
@@ -19,16 +20,16 @@ final class NativeInput {
     }
 
     static void clickAttack(Minecraft mc) {
-        KeyMapping.click(mc.options.keyAttack.key);
+        KeyMapping.click(((KeyMappingAccessor) (Object) mc.options.keyAttack).getBuildPilotBoundKey());
     }
 
     static void clickUse(Minecraft mc) {
-        KeyMapping.click(mc.options.keyUse.key);
+        KeyMapping.click(((KeyMappingAccessor) (Object) mc.options.keyUse).getBuildPilotBoundKey());
     }
 
     static void holdUse(Minecraft mc) {
         if (!mc.options.keyUse.isDown()) {
-            KeyMapping.click(mc.options.keyUse.key);
+            KeyMapping.click(((KeyMappingAccessor) (Object) mc.options.keyUse).getBuildPilotBoundKey());
         }
         mc.options.keyUse.setDown(true);
     }
