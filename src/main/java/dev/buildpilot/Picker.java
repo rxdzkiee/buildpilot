@@ -4,12 +4,11 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * Picks the next block the way a player tends to work: carry on beside the last block,
- * otherwise choose something close by. Fills from the bottom, clears from the top, and
- * picks at random among the sensible choices. Looks further only when nothing is close.
+ * otherwise choose something close by. Fills from the bottom, clears from the top.
+ * Looks further only when nothing is close.
  */
 final class Picker {
     private record Box(int id, int[] b, Layers.Range layer) {
@@ -127,11 +126,7 @@ final class Picker {
             if (kinds[i] == kind && (kind == 0 || t.pos().getY() == level)) best.add(t);
         }
         best.sort(java.util.Comparator.comparingDouble(t -> t.pos().distSqr(from)));
-        if (!Pilot.CONFIG.natural) return best.get(0);
-        // Usually the closest, sometimes the second or third.
-        double roll = ThreadLocalRandom.current().nextDouble();
-        int rank = roll < 0.6 ? 0 : roll < 0.85 ? 1 : 2;
-        return best.get(Math.min(rank, best.size() - 1));
+        return best.get(0);
     }
 
     /** A counting sort by whole distance, then exact order inside each ring. */

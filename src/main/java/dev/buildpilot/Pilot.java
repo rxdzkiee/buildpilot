@@ -17,7 +17,6 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import java.util.*;
-import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Predicate;
 
 public final class Pilot {
@@ -35,6 +34,9 @@ public final class Pilot {
     private static Deque<PathFinder.Step> path;
     private static PathFinder.Search pathSearch;
     private static Picker finder;
+    private static boolean warned;
+    /** Fixed flying waypoint for the active Creative-mode target. */
+    private static BlockPos flyingGoal;
     private static int workTicks, replans, barTicks;
     /** The target's block when it was chosen, to tell real progress from a target that just lapsed. */
     private static BlockState targetBefore;
@@ -67,11 +69,14 @@ public final class Pilot {
     public static boolean isDigging() { return digging; }
     static boolean isRunning() { return running; }
 
+    /** Creative players have infinite materials; spectator is handled separately. */
+    private static boolean creative(LocalPlayer player) { return player.hasInfiniteMaterials(); }
+
     static void start() {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null) return;
         if (running) { Chat.send("Already running.", ChatFormatting.YELLOW, Chat.stop(), Chat.status()); return; }
-        if (mc.player.hasInfiniteMaterials() || mc.player.isSpectator()) { say("Survival mode only."); return; }
+        if (mc.player.isSpectator()) { say("Spectator mode is not supported."); return; }
         skipped.clear();
         redone.clear();
         trail.clear();
@@ -91,14 +96,18 @@ public final class Pilot {
         path = null;
         pathSearch = null;
         finder = null;
+        lacking = null;
+        warned = false;
+        flyingGoal = null;
         barTicks = 0;
         protectedBlocks.clear();
+        unsupported.clear();
         world = mc.level;
-        startedWithTool = hasTool(mc.player);
+        startedWithTool = !creative(mc.player) && hasTool(mc.player);
         Layers.refresh();
         running = true;
         status = "Running";
-        Chat.send("Started. Open any menu to pause.", ChatFormatting.GREEN, Chat.stop(), Chat.status(), Chat.menu());
+        Chat.send("Started in " + (creative(mc.player) ? "Creative" : "Survival") + " mode. Open any menu to pause.", ChatFormatting.GREEN, Chat.stop(), Chat.status(), Chat.menu());
         announceLayers();
         if (!CONFIG.breaking) Chat.send("Breaking is OFF, so no blocks will be broken.", ChatFormatting.YELLOW, Chat.menu());
     }
@@ -114,6 +123,10 @@ public final class Pilot {
     private static void followLayers() {
         if (!Layers.refresh()) return;
         finder = null;
+        lacking = null;
+        protectedBlocks.clear();
+        unsupported.clear();
+        flyingGoal = null;
         target = null;
         lastWorked = null;
         skipped.clear();
@@ -130,6 +143,7 @@ public final class Pilot {
         if (!running) return;
         running = false;
         finder = null;
+        flyingGoal = null;
         pathSearch = null;
         Backpack.reset(Minecraft.getInstance());
         Defense.reset();
@@ -157,7 +171,9 @@ public final class Pilot {
         if (!running || ++barTicks % 10 != 0) return;
         ChatFormatting color = status.startsWith("Breaking") ? ChatFormatting.RED
                 : status.startsWith("Placing") ? ChatFormatting.GREEN : ChatFormatting.AQUA;
-        Chat.bar(status + " | " + done + " done" + (Layers.any() ? " | " + Layers.describe() : ""), color);
+        Minecraft mc = Minecraft.getInstance();
+        String mode = mc.player != null && creative(mc.player) ? "Creative" : "Survival";
+        Chat.bar(mode + " | " + status + " | " + done + " done" + (Layers.any() ? " | " + Layers.describe() : ""), color);
     }
 
     static void release() {
@@ -179,6 +195,7 @@ public final class Pilot {
         pathSearch = null;
         current = null;
         placing = null;
+        flyingGoal = null;
         workTicks = 0;
         stepTicks = 0;
         aligned = false;
@@ -205,25 +222,35 @@ public final class Pilot {
         LocalPlayer player = mc.player;
         if (player == null || mc.level == null || mc.gameMode == null || mc.level != world) { stop("left the world"); return; }
         if (!player.isAlive()) { stop("you died"); return; }
+        if (player.isSpectator()) { stop("spectator mode is not supported"); return; }
         followLayers();
-        if (Restock.active() && Restock.tick(mc, player)) return;
-        if (Eat.tick(mc, player)) return;
-        // Before the food and health stops: stopping in the middle of a fight would leave you undefended.
-        if (Defense.tick(mc, player)) return;
-        if (player.getFoodData().getFoodLevel() <= CONFIG.minFood && !Eat.canFeed(player) && !Backpack.active()) {
-            if (!Restock.request(mc, Eat::edible)) stop("you are hungry and have no food");
-            return;
+        boolean isCreative = creative(player);
+        if (isCreative) {
+            // Creative mode does not need food, healing, combat handling or tool restocking.
+            if (Backpack.active()) Backpack.reset(mc);
+            Restock.reset(mc);
+            Eat.reset();
+            Defense.reset();
+        } else {
+            if (Restock.active() && Restock.tick(mc, player)) return;
+            if (Eat.tick(mc, player)) return;
+            // Before the food and health stops: stopping in the middle of a fight would leave you undefended.
+            if (Defense.tick(mc, player)) return;
+            if (player.getFoodData().getFoodLevel() <= CONFIG.minFood && !Eat.canFeed(player) && !Backpack.active()) {
+                if (!Restock.request(mc, Eat::edible)) stop("you are hungry and have no food");
+                return;
+            }
+            if (player.getHealth() + player.getAbsorptionAmount() <= CONFIG.minHealth) {
+                if (!Eat.recovering(player)) { stop("low health"); return; }
+                // Wait here until healed, then carry on.
+                if (Backpack.active()) Backpack.tick(mc);
+                else release();
+                status = "Recovering";
+                return;
+            }
+            if ("Recovering".equals(status)) { status = "Running"; resume(); }
+            if (CONFIG.breaking && startedWithTool && !hasTool(player)) { stop("no usable tools left"); return; }
         }
-        if (player.getHealth() + player.getAbsorptionAmount() <= CONFIG.minHealth) {
-            if (!Eat.recovering(player)) { stop("low health"); return; }
-            // Wait here until healed, then carry on.
-            if (Backpack.active()) Backpack.tick(mc);
-            else release();
-            status = "Recovering";
-            return;
-        }
-        if ("Recovering".equals(status)) { status = "Running"; resume(); }
-        if (CONFIG.breaking && startedWithTool && !hasTool(player)) { stop("no usable tools left"); return; }
         if (CONFIG.build && !BuildPrint.allows("PRINTER")) { stop("this server turned the printer off"); return; }
         if (CONFIG.breaking && !BuildPrint.allows("EASY_DESTROY")) { stop("this server turned breaking off"); return; }
         if (Backpack.active()) { Backpack.tick(mc); return; }
@@ -252,17 +279,21 @@ public final class Pilot {
             lastWorked = target.pos();
             if (mc.level.getBlockState(target.pos()) != targetBefore) done++;
             target = null;
-            pause = CONFIG.natural ? 2 + ThreadLocalRandom.current().nextInt(4) : 1;
+            flyingGoal = null;
+            // No scan or artificial hand-off delay: the next queued task can start immediately.
+            pause = 0;
         }
         if (clickCooldown > 0) clickCooldown--;
         if (retreating) {
             retreat(mc, player);
             return;
         }
+
         if (target == null) {
             if (pause > 0) { pause--; return; }
             target = nextTarget(mc);
             path = null;
+            flyingGoal = null;
             pathSearch = null;
             workTicks = 0;
             replans = 0;
@@ -278,24 +309,42 @@ public final class Pilot {
         // Sneaking over an edge, the feet can be past the block that holds us up.
         if (!trail.isEmpty() && !PathFinder.standable(mc.level, feet)) feet = trail.peekLast().from();
         if (path == null) {
-            if (pathSearch == null || !pathSearch.startedAt(feet)) pathSearch = findPath(mc, player, feet);
-            if (!advancePath()) {
-                status = "Finding path...";
-                return;
-            }
-            path = pathSearch.result();
-            pathSearch = null;
-            current = null;
-            if (path == null) {
-                if (trail.isEmpty()) {
-                    skip();
-                } else {
-                    // Try again from the ground.
-                    release();
-                    target = null;
-                    retreating = true;
+            if (isCreative && player.getAbilities().flying) {
+                if (flyingGoal == null) flyingGoal = findFlyingSpot(mc, player, target);
+                if (flyingGoal == null) { skip(); return; }
+                if (!flyTo(mc, player, flyingGoal)) {
+                    status = "Flying to " + flyingGoal.getX() + ", " + flyingGoal.getY() + ", " + flyingGoal.getZ();
+                    return;
                 }
-                return;
+                path = new ArrayDeque<>();
+                pathSearch = null;
+                current = null;
+            } else if (canWorkFromHere(mc, player, feet, target)) {
+                // Most queued neighbours are already in reach. Do not run A* for them.
+                path = new ArrayDeque<>();
+                pathSearch = null;
+                current = null;
+            } else {
+                if (pathSearch == null || !pathSearch.startedAt(feet)) pathSearch = findPath(mc, player, feet);
+                if (!advancePath()) {
+                    status = "Finding path...";
+                    return;
+                }
+                path = pathSearch.result();
+                pathSearch = null;
+                current = null;
+                if (path == null) {
+                    if (trail.isEmpty()) {
+                        warnNoBlocks(player, target.pos());
+                        skip();
+                    } else {
+                        // Try again from the ground.
+                        release();
+                        target = null;
+                        retreating = true;
+                    }
+                    return;
+                }
             }
         }
         if (!path.isEmpty()) {
@@ -308,10 +357,81 @@ public final class Pilot {
         }
     }
 
+    private static boolean canWorkFromHere(Minecraft mc, LocalPlayer player, BlockPos feet, Target task) {
+        BlockPos pos = task.pos();
+        if (!PathFinder.inReach(feet, pos) || feet.equals(pos) || feet.above().equals(pos) || feet.below().equals(pos)) return false;
+        String expected = task.id() < 0 ? null : BuildPrint.expected(task.id(), pos.getX(), pos.getY(), pos.getZ());
+        boolean byEye = task.dig() || CONFIG.handPlace && Faces.byHand(expected);
+        if (!byEye) return true;
+        return task.dig()
+                ? Faces.toBreak(mc.level, player, player.getEyePosition(), pos) != null
+                : Faces.toPlace(mc.level, player, player.getEyePosition(), pos, expected) != null;
+    }
+
+    /** Find a clear, visible work position within interaction reach for Creative flight. */
+    private static BlockPos findFlyingSpot(Minecraft mc, LocalPlayer player, Target task) {
+        BlockPos targetPos = task.pos();
+        String expected = task.id() < 0 ? null : BuildPrint.expected(task.id(), targetPos.getX(), targetPos.getY(), targetPos.getZ());
+        boolean handPlacement = !task.dig() && CONFIG.handPlace && Faces.byHand(expected);
+        // Search around the destination, not around the player: the selected build target
+        // may be many blocks away from the current flight position.
+        BlockPos origin = targetPos;
+        BlockPos best = null;
+        double bestDistance = Double.POSITIVE_INFINITY;
+        for (int dy = -3; dy <= 3; dy++) {
+            for (int dx = -4; dx <= 4; dx++) {
+                for (int dz = -4; dz <= 4; dz++) {
+                    BlockPos candidate = origin.offset(dx, dy, dz);
+                    if (candidate.equals(targetPos) || candidate.above().equals(targetPos)
+                            || candidate.below().equals(targetPos) || !PathFinder.inReach(candidate, targetPos)
+                            || !PathFinder.clear(mc.level, candidate) || !PathFinder.clear(mc.level, candidate.above())) continue;
+                    Vec3 eye = new Vec3(candidate.getX() + 0.5, candidate.getY() + 1.62, candidate.getZ() + 0.5);
+                    boolean visible;
+                    if (task.dig()) visible = Faces.toBreak(mc.level, player, eye, targetPos) != null;
+                    else if (handPlacement) visible = Faces.toPlace(mc.level, player, eye, targetPos, expected) != null;
+                    else visible = true;
+                    if (!visible) continue;
+                    double cx = candidate.getX() + 0.5 - player.getX();
+                    double cy = candidate.getY() + 0.5 - player.getY();
+                    double cz = candidate.getZ() + 0.5 - player.getZ();
+                    double distance = cx * cx + cy * cy + cz * cz;
+                    if (distance < bestDistance) {
+                        bestDistance = distance;
+                        best = candidate.immutable();
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
+    /** Uses normal movement keys while already flying; no teleportation or direct world edits. */
+    private static boolean flyTo(Minecraft mc, LocalPlayer player, BlockPos goal) {
+        double dx = goal.getX() + 0.5 - player.getX();
+        double dz = goal.getZ() + 0.5 - player.getZ();
+        double dy = goal.getY() + 0.5 - player.getY();
+        double horizontal = Math.hypot(dx, dz);
+        if (horizontal < 0.35 && Math.abs(dy) < 0.45) {
+            mc.options.keyUp.setDown(false);
+            mc.options.keyJump.setDown(false);
+            mc.options.keyShift.setDown(false);
+            Head.rest();
+            return true;
+        }
+        float yaw = horizontal < 0.05 ? player.getYRot()
+                : (float) Math.toDegrees(Math.atan2(dz, dx)) - 90f;
+        Head.look(yaw, 0f);
+        boolean facing = Head.yawError(player) < 12f;
+        mc.options.keyUp.setDown(facing && horizontal > 0.35);
+        mc.options.keyJump.setDown(dy > 0.35);
+        mc.options.keyShift.setDown(dy < -0.35);
+        return false;
+    }
+
     /** Searches for a short, bounded slice of this tick. */
     private static boolean advancePath() {
-        int max = CONFIG.lowEnd ? 128 : 256;
-        long deadline = System.nanoTime() + (CONFIG.lowEnd ? 1_500_000L : 2_500_000L);
+        int max = CONFIG.lowEnd ? 512 : 1024;
+        long deadline = System.nanoTime() + (CONFIG.lowEnd ? 4_000_000L : 6_000_000L);
         boolean finished = false;
         for (int n = 0; n < max && !finished && System.nanoTime() < deadline; n += 16) finished = pathSearch.advance(16);
         return finished;
@@ -332,13 +452,31 @@ public final class Pilot {
             return (dig ? Faces.toBreak(mc.level, player, eye, t)
                     : Faces.toPlace(mc.level, player, eye, t, want)) != null;
         };
-        int blocks = CONFIG.scaffold ? Math.min(CONFIG.maxTemp, player.getInventory().getNonEquipmentItems().stream()
-                .filter(Pilot::isTempBlock).mapToInt(ItemStack::getCount).sum()) : 0;
+        int blocks = tempCount(player);
         // The search asks about the same cells many times, so remember the answers.
         Map<BlockPos, Boolean> inBuild = new HashMap<>();
         List<Integer> buildIds = BuildPrint.ids();
         return PathFinder.search(mc.level, feet, t, goal, blocks,
                 p -> p.equals(t) || inBuild.computeIfAbsent(p, q -> partOfBuild(q, buildIds)), !trail.isEmpty());
+    }
+
+    /** Temporary blocks available for climbing. Creative can only use the hotbar. */
+    private static int tempCount(LocalPlayer player) {
+        if (!CONFIG.scaffold) return 0;
+        List<ItemStack> items = player.getInventory().getNonEquipmentItems();
+        int count = items.stream().limit(creative(player) ? 9 : items.size())
+                .filter(Pilot::isTempBlock).mapToInt(ItemStack::getCount).sum();
+        // A Creative stack is never used up.
+        if (creative(player) && count > 0) return CONFIG.maxTemp;
+        return Math.min(CONFIG.maxTemp, count);
+    }
+
+    /** Says once why a high block is being passed over. */
+    private static void warnNoBlocks(LocalPlayer player, BlockPos pos) {
+        if (warned || pos.getY() <= player.getY() + 2 || tempCount(player) > 0) return;
+        warned = true;
+        say(CONFIG.scaffold ? "Can't reach high blocks: put dirt or cobblestone in your hotbar."
+                : "Can't reach high blocks: temporary blocks are turned off.");
     }
 
     static boolean isTempBlock(ItemStack s) {
@@ -523,7 +661,8 @@ public final class Pilot {
     private static int equip(Minecraft mc, LocalPlayer player, Predicate<ItemStack> wanted) {
         List<ItemStack> items = player.getInventory().getNonEquipmentItems();
         if (wanted.test(items.get(player.getInventory().getSelectedSlot()))) return READY;
-        for (int i = 0; i < items.size(); i++) {
+        int limit = creative(player) ? 9 : items.size();
+        for (int i = 0; i < limit; i++) {
             if (wanted.test(items.get(i))) return bringToHand(mc, player, i);
         }
         return NONE;
@@ -533,6 +672,7 @@ public final class Pilot {
         if (target != null) skipped.add(target.pos());
         release();
         target = null;
+        flyingGoal = null;
         path = null;
         pathSearch = null;
     }
@@ -540,7 +680,7 @@ public final class Pilot {
     private static void work(Minecraft mc, LocalPlayer player) {
         BlockPos pos = target.pos();
         status = (target.dig() ? "Breaking " : "Placing ") + pos.getX() + ", " + pos.getY() + ", " + pos.getZ();
-        if (++workTicks > (digging ? 1200 : target.dig() ? 200 : 120)) { skip(); return; }
+        if (++workTicks > (digging ? 1200 : target.dig() ? 200 : 60)) { skip(); return; }
         if (Vec3.atCenterOf(pos).distanceTo(player.getEyePosition()) > 5.0) { replan(); return; }
         if (target.dig()) breakBlock(mc, player, pos, true);
         else place(mc, player, pos);
@@ -606,7 +746,10 @@ public final class Pilot {
         int ready = equip(mc, player, s -> s.is(item));
         if (ready == NONE) {
             // Only in the off hand: an empty main hand lets the right click fall through to it.
-            if (!player.getOffhandItem().is(item)) { skip(); return; }
+            if (!player.getOffhandItem().is(item)) {
+                if (creative(player)) { status = "Put " + new ItemStack(item).getHoverName().getString() + " in the hotbar"; return; }
+                skip(); return;
+            }
             ready = equip(mc, player, ItemStack::isEmpty);
             if (ready == NONE) { skip(); return; }
         }
@@ -617,7 +760,7 @@ public final class Pilot {
     }
 
     private static int clickDelay() {
-        return CONFIG.natural ? 4 + ThreadLocalRandom.current().nextInt(3) : 5;
+        return CONFIG.natural ? 2 : 1;
     }
 
     static boolean usable(ItemStack s) {
@@ -630,6 +773,7 @@ public final class Pilot {
     }
 
     private static int equipTool(Minecraft mc, LocalPlayer player, BlockState state) {
+        if (creative(player)) return READY;
         List<ItemStack> items = player.getInventory().getNonEquipmentItems();
         int best = -1;
         float speed = 1f;
@@ -768,7 +912,7 @@ public final class Pilot {
         return new Target(id, pos.immutable(), dig);
     }
 
-    /** The next block to work on, or null while still looking or when there is none. */
+    /** The next block to work on. Nearby ones are found within the same tick. */
     private static Target nextTarget(Minecraft mc) {
         BlockPos center = mc.player.blockPosition();
         if (finder == null) {
@@ -777,9 +921,8 @@ public final class Pilot {
             lacking = null;
             finder = new Picker(mc, center, CONFIG.searchWide, CONFIG.searchHigh);
         }
-        // Moving does not restart a search that is under way.
-        if (!finder.advance(mc, lastWorked, CONFIG.lowEnd ? 1_000_000L : 2_500_000L)) {
-            status = "Picking the next block...";
+        if (!finder.advance(mc, lastWorked, CONFIG.lowEnd ? 4_000_000L : 8_000_000L)) {
+            status = "Looking further out...";
             return null;
         }
         Target best = finder.result();
@@ -795,7 +938,10 @@ public final class Pilot {
             doneAtRetry = done;
         } else if (lacking != null) {
             Item need = lacking;
-            if (!Restock.request(mc, item -> item.is(need))) {
+            if (creative(mc.player)) {
+                stop("Creative inventory is missing " + new ItemStack(need).getHoverName().getString()
+                        + "; add the required block to your hotbar");
+            } else if (!Restock.request(mc, item -> item.is(need))) {
                 stop("no blocks left, need " + new ItemStack(need).getHoverName().getString());
             }
         } else if (noBuild) {

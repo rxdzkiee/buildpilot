@@ -10,9 +10,9 @@ A client-side Fabric mod that walks, builds and breaks along a [BuildPrint](#req
 - **Auto eat:** food when hungry, golden apples when health is low.
 - **Restocking:** blocks and food from chests you mark.
 - **In-game settings:** saved between sessions.
-- **Player-like order:** carries on beside the last block, with a little randomness.
+- **Continuous work:** goes straight from one block to the next, with no scan or queue.
 - **Low-end mode:** small per-tick limits for block searching and pathfinding.
-- **Natural pacing:** smooth head turns, real key presses and short, varied pauses.
+- **Natural pacing:** smooth head turns, real key presses and brief action delays without randomizing the block order.
 - **Clear feedback:** live action bar and coloured chat with clickable buttons.
 
 ## Requirements
@@ -36,7 +36,7 @@ Put the BuildPilot, Fabric API and BuildPrint jars in your `mods` folder.
 3. Stand near the build with blocks, tools and food in your inventory.
 4. Press **O** and choose **Start**, or run `/buildpilot start`.
 
-BuildPilot works in Survival mode. Opening a menu pauses it. Do not move the mouse while it is using your inventory.
+BuildPilot supports Survival and Creative modes. In Creative mode it skips food, health and tool management; when you are already flying, it navigates with normal movement keys. Required block items must be in your hotbar (Creative inventory tabs are not searched automatically). Opening a menu pauses it. Do not move the mouse while it is using your inventory.
 
 In singleplayer, press **F3+P** once so the game keeps running when the window loses focus.
 
@@ -117,14 +117,13 @@ Use the in-game menu. Settings are stored in `config/buildpilot.json`. Health is
 
 ## Work order
 
-The whole build is not scanned. Each time it needs a block, BuildPilot:
+There is no background scan or task queue. When BuildPilot finishes a block it looks at the blocks touching it, then outward from your feet, and takes the next one in the same tick when it is nearby. It fixes wrong blocks first, then fills gaps from the lowest level, then clears extras from the highest.
 
-1. Looks at the blocks touching the last one it worked on.
-2. If none of those needs work, looks outward from your feet and stops just past the first that does.
+A distant block can take a few ticks to find. Searching and pathfinding are each limited to about 4 ms per tick in low-end mode, and 8 ms and 6 ms otherwise.
 
-From what it found, it fixes wrong blocks first, then fills gaps from the lowest level, then clears extras from the highest. With natural pacing on it usually takes the closest and sometimes the second or third. With it off it always takes the closest.
+## Climbing
 
-This order applies to the blocks just looked at, not the whole build. A search for a distant block is spread over ticks.
+To reach high blocks, BuildPilot pillars, bridges or builds steps with temporary blocks, then removes them. Carry dirt, cobblestone, cobbled deepslate or netherrack. In Creative they must be in your hotbar. Up to 32 can be in place at once (`maxTemp` in the config). While flying in Creative it flies instead.
 
 ## Layer view
 
@@ -202,7 +201,7 @@ Requires JDK 25 and Gradle 9.9.4.
 gradle build
 ```
 
-The jar is written to `build/libs/buildpilot-1.7.0.jar`.
+The jar is written to `build/libs/buildpilot-1.8.0.jar`.
 
 The included GitHub Actions workflow builds every push and pull request. Pushing a `v*` tag also publishes a release.
 
@@ -230,3 +229,32 @@ BuildPilot makes no attempt to evade anticheat. Use it only where automation is 
 ## Changes in 1.7.0
 
 - Replaced nearest-first order with a structured, partly random order.
+
+
+## Changes in 1.7.1
+
+- Added Creative mode support; Creative skips survival food, health and tool handling.
+- Added optional flight navigation when Creative flight is already enabled.
+- Added a stable local task queue so nearby candidate blocks are reused before another scan.
+- Skips A* pathfinding when the next queued block is already visible and in reach.
+- Removed random target selection and reduced unnecessary delays between completed blocks.
+- Added Creative hotbar-item feedback when a required block is not ready to place.
+
+
+## Changes in 1.7.2
+
+- Changed schematic discovery to incremental background scanning while a block is being worked.
+- Starts using discovered tasks immediately instead of waiting for the full search volume to finish.
+- Replenishes a bounded task queue during breaking, placing and pathfinding, resuming discovery as tasks are consumed.
+- Continues scanning the current fixed area instead of ending the search at the first nearby task.
+- Starts a new nearby search only when the queue is nearly empty and the player has moved into a new area.
+- Avoids duplicate queued positions across overlapping search areas.
+- Shows scan percentage alongside the active action in the action bar.
+- Avoids a second BuildPrint status lookup during queue insertion; tasks are revalidated when selected.
+
+## Changes in 1.8.0
+
+- Fixed blocks that become placeable later being missed until you moved far away.
+- Fixed high blocks being reported unreachable although temporary blocks were available.
+- Removed the background scan and task queue.
+- Shortened waits for route finding and blocks that cannot be placed.

@@ -21,7 +21,7 @@ final class PathFinder {
     private record Node(BlockPos pos, Node parent, Step step, int cost, int placed, double score) {}
 
     /** A placed block costs as much as this many steps, so walking is preferred. */
-    private static final int PLACE_COST = 6;
+    private static final int PLACE_COST = 3;
     private static final int MAX_VISITED = 8000;
 
     /**
@@ -162,7 +162,17 @@ final class PathFinder {
         if (cost >= best.getOrDefault(step.to(), Integer.MAX_VALUE)) return;
         best.put(step.to(), cost);
         open.add(new Node(step.to(), n, step, cost, n.placed() + placing,
-                cost + Math.sqrt(step.to().distSqr(target))));
+                cost + estimate(step.to(), target)));
+    }
+
+    /**
+     * Counts the climb that temporary blocks will have to cover, so the search heads upwards
+     * instead of using up its limit walking around below a high target.
+     */
+    private static double estimate(BlockPos from, BlockPos target) {
+        double flat = Math.hypot(target.getX() - from.getX(), target.getZ() - from.getZ());
+        int climb = Math.max(0, target.getY() - from.getY() - 3);
+        return flat + climb * (1 + PLACE_COST);
     }
 
     private static boolean free(Level level, Node n, BlockPos p, Predicate<BlockPos> keepFree) {
