@@ -1,7 +1,12 @@
 package dev.buildpilot;
 
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.tags.TagKey;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -13,9 +18,14 @@ import java.util.function.Predicate;
 final class Supplies {
     private Supplies() {}
 
-    record Need(String name, Predicate<ItemStack> item, int low, int full) {
+    record Need(String name, Predicate<ItemStack> item, int low, int full, EquipmentSlot worn) {
+        Need(String name, Predicate<ItemStack> item, int low, int full) {
+            this(name, item, low, full, null);
+        }
+
         int count(LocalPlayer player) {
-            int n = 0;
+            // A piece already worn counts, whatever it is, including an elytra.
+            int n = worn != null && !player.getItemBySlot(worn).isEmpty() ? 1 : 0;
             for (ItemStack s : player.getInventory().getNonEquipmentItems()) {
                 if (!s.isEmpty() && item.test(s)) n += s.getCount();
             }
@@ -52,7 +62,32 @@ final class Supplies {
                 needs.add(new Need("arrows", s -> s.is(Items.ARROW) || s.is(Items.SPECTRAL_ARROW), 16, 64));
             }
         }
+        if (c.armor) {
+            needs.add(armor("helmet", ItemTags.HEAD_ARMOR, EquipmentSlot.HEAD));
+            needs.add(armor("chestplate", ItemTags.CHEST_ARMOR, EquipmentSlot.CHEST));
+            needs.add(armor("leggings", ItemTags.LEG_ARMOR, EquipmentSlot.LEGS));
+            needs.add(armor("boots", ItemTags.FOOT_ARMOR, EquipmentSlot.FEET));
+        }
+        if (c.fireworks) needs.add(new Need("fireworks", s -> s.is(Items.FIREWORK_ROCKET), 16, 64));
+        if (c.potions) needs.add(new Need("potions", Supplies::goodPotion, 1, 3));
         return needs;
+    }
+
+    private static Need armor(String name, TagKey<Item> kind, EquipmentSlot slot) {
+        return new Need(name, s -> s.is(kind) && Pilot.usable(s), 1, 1, slot);
+    }
+
+    /** A drinkable or splash potion whose effects are all helpful. */
+    private static boolean goodPotion(ItemStack s) {
+        if (!s.is(Items.POTION) && !s.is(Items.SPLASH_POTION)) return false;
+        PotionContents contents = s.get(DataComponents.POTION_CONTENTS);
+        if (contents == null) return false;
+        boolean any = false;
+        for (var effect : contents.getAllEffects()) {
+            if (!effect.getEffect().value().isBeneficial()) return false;
+            any = true;
+        }
+        return any;
     }
 
     private static Need tool(String name, Predicate<ItemStack> kind) {

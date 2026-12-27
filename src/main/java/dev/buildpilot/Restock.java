@@ -1,12 +1,12 @@
 package dev.buildpilot;
 
+import dev.buildpilot.mixin.ContainerScreenAccessor;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.Container;
-import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.BlockHitResult;
@@ -29,6 +29,11 @@ final class Restock {
     /** Supplies the chests could not fill; not asked for again until the next start. */
     private static final Set<String> unavailable = new HashSet<>();
     private static int age, wait, taken;
+    /** The slot the cursor is heading for in an open chest. */
+    private static Slot aim;
+    private static double goalX, goalY;
+    private static int aimAge;
+    private static long lastFrame;
 
     static boolean active() { return phase != Phase.IDLE; }
 
@@ -99,21 +104,62 @@ final class Restock {
                 .anyMatch(n -> !unavailable.contains(n.name()) && n.count(player) < n.full());
     }
 
-    /** Moves one more stack of something that is short. False if this chest has nothing more for us. */
-    private static boolean takeOne(Minecraft mc, LocalPlayer player) {
-        if (taken >= MAX_STACKS || player.getInventory().getFreeSlot() < 0) return false;
+    /**
+     * Moves stacks with the mouse: one click picks a stack up, the next puts it in an empty slot.
+     * False once this chest has nothing more for us.
+     */
+    private static boolean takeStep(Minecraft mc, LocalPlayer player) {
+        if (!(mc.gui.screen() instanceof AbstractContainerScreen<?> screen)) return false;
+        boolean carrying = !player.containerMenu.getCarried().isEmpty();
+        if (aim == null) {
+            aim = carrying ? emptySlot(player) : wantedSlot(player);
+            if (aim == null) return false;
+            ContainerScreenAccessor at = (ContainerScreenAccessor) screen;
+            double scale = (double) mc.getWindow().getScreenWidth() / mc.getWindow().getGuiScaledWidth();
+            goalX = (at.buildpilot$left() + aim.x + 8) * scale;
+            goalY = (at.buildpilot$top() + aim.y + 8) * scale;
+            aimAge = 0;
+            lastFrame = 0;
+        } else if (((ContainerScreenAccessor) screen).buildpilot$hovered() == aim) {
+            Input.click();
+            if (carrying) taken++;
+            aim = null;
+            wait = 4;
+        } else if (++aimAge > 40) {
+            aim = null;
+        }
+        return true;
+    }
+
+    private static Slot wantedSlot(LocalPlayer player) {
+        if (taken >= MAX_STACKS || emptySlot(player) == null) return null;
         for (Supplies.Need need : Supplies.all(player)) {
             if (need.count(player) >= need.full()) continue;
             for (Slot slot : player.containerMenu.slots) {
-                if (slot.container == player.getInventory() || slot.getItem().isEmpty()
-                        || !need.item().test(slot.getItem())) continue;
-                mc.gameMode.handleContainerInput(player.containerMenu.containerId, slot.index, 0,
-                        ContainerInput.QUICK_MOVE, player);
-                taken++;
-                return true;
+                if (slot.container != player.getInventory() && !slot.getItem().isEmpty()
+                        && need.item().test(slot.getItem())) return slot;
             }
         }
-        return false;
+        return null;
+    }
+
+    private static Slot emptySlot(LocalPlayer player) {
+        for (Slot slot : player.containerMenu.slots) {
+            if (slot.container == player.getInventory() && slot.getContainerSlot() < 36
+                    && slot.getItem().isEmpty()) return slot;
+        }
+        return null;
+    }
+
+    /** Glides the cursor in an open chest; called every frame. */
+    static void frame(Minecraft mc) {
+        if (phase != Phase.TAKE || aim == null || !chestOpen(mc)) return;
+        long now = System.nanoTime();
+        double dt = lastFrame == 0 ? 0.016 : Math.min((now - lastFrame) / 1.0e9, 0.05);
+        lastFrame = now;
+        double step = 1 - Math.exp(-dt * 12);
+        double x = mc.mouseHandler.xpos(), y = mc.mouseHandler.ypos();
+        if (Math.hypot(goalX - x, goalY - y) >= 0.5) Input.moveMouse(x + (goalX - x) * step, y + (goalY - y) * step);
     }
 
     /** No more chests to try: note what is missing and walk back. */
@@ -156,6 +202,8 @@ final class Restock {
             case OPEN -> {
                 if (chestOpen(mc)) {
                     phase = Phase.TAKE;
+                    aim = null;
+                    age = 0;
                     wait = 10;          // the contents arrive after the screen
                     return true;
                 }
@@ -170,10 +218,7 @@ final class Restock {
             }
             case TAKE -> {
                 if (!chestOpen(mc)) return next(mc);
-                if (takeOne(mc, player)) {
-                    wait = 4;
-                    return true;
-                }
+                if (takeStep(mc, player)) return true;
                 Input.screenPress(mc.options.keyInventory);
                 tried.add(chest);
                 if (!anyShort(player) || taken >= MAX_STACKS || !headFor(mc)) goHome(mc);

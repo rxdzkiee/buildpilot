@@ -52,6 +52,15 @@ final class Input {
         }
     }
 
+    /** A left click where the cursor is. */
+    static void click() {
+        Minecraft mc = Minecraft.getInstance();
+        for (int action : new int[]{InputConstants.PRESS, InputConstants.RELEASE}) {
+            ((MouseInvoker) mc.mouseHandler).buildpilot$button(mc.getWindow().handle(),
+                    new MouseButtonInfo(InputConstants.MOUSE_BUTTON_LEFT, 0), action);
+        }
+    }
+
     static void moveMouse(double x, double y) {
         Minecraft mc = Minecraft.getInstance();
         ((MouseInvoker) mc.mouseHandler).buildpilot$move(mc.getWindow().handle(), x, y,

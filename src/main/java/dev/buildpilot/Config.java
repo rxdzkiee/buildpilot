@@ -63,6 +63,10 @@ public class Config {
     public int fleeHealth = 6;
     public boolean spears = true;
     public boolean restock = true;
+    /** Fetch and wear armor, and fetch fireworks and helpful potions. */
+    public boolean armor = true;
+    public boolean fireworks = true;
+    public boolean potions = true;
     public List<String> chests = new ArrayList<>();
     /** Temporary blocks still standing in the world. */
     public List<String> leftovers = new ArrayList<>();

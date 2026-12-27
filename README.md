@@ -117,9 +117,9 @@ Use the in-game menu. Settings are stored in `config/buildpilot.json`. Health is
 
 ## Work order
 
-BuildPilot takes block positions from BuildPrint's blueprint data and works through them in order: bottom layer first, row by row, turning back at the end of each row. It does not search the area around you.
+Breaking comes first. The blocks to break are listed once a pass and taken in a fixed order: the lowest value of squared distance minus four times the height difference, so near and high blocks go first. Ties are settled by coordinates. Placing then follows BuildPrint's blueprint data: bottom layer first, row by row, turning back at the end of each row. Nothing is random.
 
-For each position it still asks BuildPrint whether the block is already right. It keeps its place, so this does not start over after every block. Positions outside the range setting are passed over. If anything changed during a pass, it goes through the blueprint once more.
+Each blueprint is read from BuildPrint once. Cells seen to be right are remembered and passed over afterwards. A blueprint is read again only if a build is added, removed, moved or turned. Before stopping, BuildPrint's own counts are checked in case something finished was broken again. The first time each skip reason happens, chat says which block and why.
 
 ## Restocking
 
@@ -135,7 +135,7 @@ Mark chests, barrels or shulker boxes with **Mark looked-at chest** or `/buildpi
 | Totems | 1 | 3 |
 | Arrows (if you carry a bow or crossbow) | 16 | 64 |
 
-Food, weapons and the rest follow your settings: with auto-eat or defense off, they are not fetched. A full stack is taken at a time, so amounts can go over. One trip takes at most 12 stacks. Anything the chests do not have is not asked for again until you restart. Armor, fireworks and potions are not restocked.
+Food, weapons and the rest follow your settings: with auto-eat or defense off, they are not fetched. A full stack is taken at a time, so amounts can go over. One trip takes at most 12 stacks. Anything the chests do not have is not asked for again until you restart. Armor (worn pieces count), fireworks and helpful drinkable or splash potions are fetched too. Armor is put on; potions and fireworks are only carried. Stacks are moved with mouse clicks.
 
 ## Climbing
 
@@ -204,7 +204,6 @@ Food and health stops are held back during a fight.
 ## Limitations
 
 - No diving, ladders or boats. Iron doors stay shut.
-- Restocks blocks and food only, not tools, arrows or totems.
 - Never breaks blocks next to lava.
 - Skips waterlogged blocks.
 - Leftover temporary blocks are removed only while breaking is on and they can be reached.

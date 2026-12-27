@@ -105,6 +105,19 @@ final class BuildPrint {
         return (Map<?, ?>) call(P, "snapshot", new Class<?>[]{int.class}, id);
     }
 
+    /** Changes when a build is moved, turned or flipped. */
+    static int version(int id) { return ((Number) call(P, "version", new Class<?>[]{int.class}, id)).intValue(); }
+
+    /** Blocks BuildPrint still counts as missing, wrong or extra. */
+    static int unfinished(int id) {
+        Object r = call(P, "counts", new Class<?>[]{int.class}, id);
+        // Documented order: required, placed, missing, wrongBlock, wrongState, extra, unknown.
+        if (r instanceof int[] n) return n[2] + n[3] + n[5];
+        int total = 0;
+        for (String name : new String[]{"missing", "wrongBlock", "extra"}) total += ((Number) part(r, name)).intValue();
+        return total;
+    }
+
     static boolean allows(String feature) {
         return (Boolean) call("BuildprintRules", "allows", new Class<?>[]{String.class}, feature);
     }

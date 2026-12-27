@@ -31,7 +31,10 @@ public class MoreScreen extends Screen {
         button(5, 1, "Forget chests (" + c.chests.size() + ")", () -> c.chests.clear());
         button(6, 0, "Low-end mode: " + onOff(c.lowEnd), () -> c.lowEnd = !c.lowEnd);
         button(6, 1, "Natural pacing: " + onOff(c.natural), () -> c.natural = !c.natural);
-        button(7, 0, "Back", this::onClose);
+        button(7, 0, "Armor: " + onOff(c.armor), () -> c.armor = !c.armor);
+        button(7, 1, "Fireworks: " + onOff(c.fireworks), () -> c.fireworks = !c.fireworks);
+        button(8, 0, "Potions: " + onOff(c.potions), () -> c.potions = !c.potions);
+        button(8, 1, "Back", this::onClose);
     }
 
     private static String onOff(boolean on) { return on ? "ON" : "OFF"; }
@@ -41,7 +44,7 @@ public class MoreScreen extends Screen {
             action.run();
             Pilot.CONFIG.save();
             if (minecraft.gui.screen() == this) rebuildWidgets();
-        }).bounds(width / 2 - 154 + column * 156, 46 + row * 24, 152, 20).build());
+        }).bounds(width / 2 - 154 + column * 156, 34 + row * 22, 152, 20).build());
     }
 
     @Override

@@ -34,8 +34,14 @@ public final class Pilot {
     private static Deque<PathFinder.Step> path;
     private static PathFinder.Search pathSearch;
     private static Plan plan;
+    /** Blocks waiting to be broken; they are all done before placing carries on. */
+    private static final List<Target> digs = new ArrayList<>();
+    private static boolean digsListed;
     /** Changes made before this pass through the blueprint. */
     private static int doneAtPass;
+    private static boolean newPass = true, verified;
+    /** Skip reasons already told to the player. */
+    private static final Set<String> reasons = new HashSet<>();
     private static boolean warned;
     /** Fixed flying waypoint for the active Creative-mode target. */
     private static BlockPos flyingGoal;
@@ -67,6 +73,7 @@ public final class Pilot {
         if (!running || mc.player == null) return;
         if (Backpack.active()) Backpack.frame(mc);
         else if (mc.gui.screen() == null) Head.frame(mc.player, CONFIG.turnSpeed);
+        else Restock.frame(mc);
     }
 
     public static boolean isDigging() { return digging; }
@@ -99,6 +106,10 @@ public final class Pilot {
         path = null;
         pathSearch = null;
         plan = null;
+        newPass = true;
+        verified = false;
+        reasons.clear();
+        Gear.reset();
         lacking.clear();
         warned = false;
         flyingGoal = null;
@@ -126,6 +137,7 @@ public final class Pilot {
     private static void followLayers() {
         if (!Layers.refresh()) return;
         plan = null;
+        newPass = true;
         lacking.clear();
         protectedBlocks.clear();
         unsupported.clear();
@@ -298,7 +310,7 @@ public final class Pilot {
         if (target == null) {
             if (pause > 0) { pause--; return; }
             // Between blocks is a good moment to top up.
-            if (!isCreative && trail.isEmpty() && Restock.request(mc)) return;
+            if (!isCreative && trail.isEmpty() && (Restock.request(mc) || Gear.tick(mc, player))) return;
             target = nextTarget(mc);
             path = null;
             flyingGoal = null;
@@ -319,7 +331,7 @@ public final class Pilot {
         if (path == null) {
             if (isCreative && player.getAbilities().flying) {
                 if (flyingGoal == null) flyingGoal = findFlyingSpot(mc, player, target);
-                if (flyingGoal == null) { skip(); return; }
+                if (flyingGoal == null) { skip("no clear spot to fly to"); return; }
                 if (!flyTo(mc, player, flyingGoal)) {
                     status = "Flying to " + flyingGoal.getX() + ", " + flyingGoal.getY() + ", " + flyingGoal.getZ();
                     return;
@@ -344,7 +356,7 @@ public final class Pilot {
                 if (path == null) {
                     if (trail.isEmpty()) {
                         warnNoBlocks(player, target.pos());
-                        skip();
+                        skip("no route to it");
                     } else {
                         // Try again from the ground.
                         release();
@@ -543,7 +555,7 @@ public final class Pilot {
             aligned = false;
         }
         if (++stepTicks > 200) {
-            skip();
+            skip("got stuck on the way");
             retreating = !trail.isEmpty();
             return;
         }
@@ -666,7 +678,7 @@ public final class Pilot {
         return WAIT;
     }
 
-    private static int equip(Minecraft mc, LocalPlayer player, Predicate<ItemStack> wanted) {
+    static int equip(Minecraft mc, LocalPlayer player, Predicate<ItemStack> wanted) {
         List<ItemStack> items = player.getInventory().getNonEquipmentItems();
         if (wanted.test(items.get(player.getInventory().getSelectedSlot()))) return READY;
         int limit = creative(player) ? 9 : items.size();
@@ -676,8 +688,15 @@ public final class Pilot {
         return NONE;
     }
 
-    private static void skip() {
-        if (target != null) skipped.add(target.pos());
+    /** Passes a block over, saying why the first time each reason comes up. */
+    private static void skip(String why) {
+        if (target != null) {
+            BlockPos p = target.pos();
+            skipped.add(p);
+            String text = "Skipped " + p.getX() + ", " + p.getY() + ", " + p.getZ() + ": " + why;
+            System.out.println("[BuildPilot] " + text);
+            if (reasons.add(why)) say(text);
+        }
         release();
         target = null;
         flyingGoal = null;
@@ -688,7 +707,10 @@ public final class Pilot {
     private static void work(Minecraft mc, LocalPlayer player) {
         BlockPos pos = target.pos();
         status = (target.dig() ? "Breaking " : "Placing ") + pos.getX() + ", " + pos.getY() + ", " + pos.getZ();
-        if (++workTicks > (digging ? 1200 : target.dig() ? 200 : 60)) { skip(); return; }
+        if (++workTicks > (digging ? 1200 : target.dig() ? 200 : 60)) {
+            skip(target.dig() ? "could not break it in time" : "could not click it into place in time");
+            return;
+        }
         if (Vec3.atCenterOf(pos).distanceTo(player.getEyePosition()) > 5.0) { replan(); return; }
         if (target.dig()) breakBlock(mc, player, pos, true);
         else place(mc, player, pos);
@@ -696,7 +718,7 @@ public final class Pilot {
 
     /** Looks for another spot to work from, but not endlessly. */
     private static void replan() {
-        if (++replans > 3) skip();
+        if (++replans > 3) skip("no spot with a clear view of the face");
         else path = null;
     }
 
@@ -756,10 +778,10 @@ public final class Pilot {
             // Only in the off hand: an empty main hand lets the right click fall through to it.
             if (!player.getOffhandItem().is(item)) {
                 if (creative(player)) { status = "Put " + new ItemStack(item).getHoverName().getString() + " in the hotbar"; return; }
-                skip(); return;
+                skip("the block is not in your inventory"); return;
             }
             ready = equip(mc, player, ItemStack::isEmpty);
-            if (ready == NONE) { skip(); return; }
+            if (ready == NONE) { skip("no empty hotbar slot for the off-hand block"); return; }
         }
         if (ready == WAIT) return;
         Input.tap(mc.options.keyUse);
@@ -922,15 +944,33 @@ public final class Pilot {
 
     /** The next block in blueprint order, or null if this tick found none. */
     private static Target nextTarget(Minecraft mc) {
-        if (plan == null) {
+        if (plan == null || plan.stale(mc)) {
+            plan = new Plan(mc);
+            newPass = true;
+        }
+        if (newPass) {
+            newPass = false;
             protectedBlocks.clear();
             unsupported.clear();
             lacking.clear();
             doneAtPass = done;
-            plan = new Plan(mc);
+            plan.rewind();
+            digs.clear();
+            digsListed = false;
         }
-        if (!plan.advance(mc, CONFIG.lowEnd ? 4_000_000L : 8_000_000L)) {
-            status = "Reading blueprint...";
+        if (CONFIG.breaking) {
+            if (!digsListed) {
+                if (!plan.collectDigs(mc, CONFIG.lowEnd ? 6_000_000L : 10_000_000L, digs)) {
+                    status = "Listing blocks to break...";
+                    return null;
+                }
+                digsListed = true;
+            }
+            Target dig = nextDig(mc);
+            if (dig != null) return dig;
+        }
+        if (!plan.advance(mc, CONFIG.lowEnd ? 6_000_000L : 10_000_000L)) {
+            status = "Checking the next blocks...";
             return null;
         }
         Target best = plan.result();
@@ -939,7 +979,8 @@ public final class Pilot {
         // The end of the blueprint.
         boolean noBuild = !plan.hasBuild();
         String problem = plan.problem();
-        plan = null;
+        newPass = true;
+        if (done > doneAtPass) verified = false;
         if (trail.isEmpty() && CONFIG.breaking) best = leftover(mc, mc.player.blockPosition());
         if (best != null) return best;
         if (!trail.isEmpty()) {
@@ -947,6 +988,10 @@ public final class Pilot {
         } else if (done > doneAtPass) {
             // Something changed, so blocks passed over may be possible now.
             skipped.clear();
+        } else if (!verified && plan.disagrees()) {
+            // Something finished earlier may have been broken since: look once more before stopping.
+            verified = true;
+            plan.forget();
         } else if (!lacking.isEmpty()) {
             String names = String.join(", ", lacking.stream()
                     .map(item -> new ItemStack(item).getHoverName().getString()).toList());
@@ -967,6 +1012,38 @@ public final class Pilot {
         return null;
     }
 
+    static boolean inRange(BlockPos from, BlockPos p) {
+        return Math.abs(p.getX() - from.getX()) <= CONFIG.searchWide
+                && Math.abs(p.getZ() - from.getZ()) <= CONFIG.searchWide
+                && Math.abs(p.getY() - from.getY()) <= CONFIG.searchHigh;
+    }
+
+    /**
+     * The block with the lowest score: squared distance, minus four for every block of height,
+     * so near and high blocks go first. Ties are settled by coordinates, never by chance.
+     */
+    private static Target nextDig(Minecraft mc) {
+        BlockPos feet = mc.player.blockPosition();
+        while (true) {
+            Target best = null;
+            double bestScore = 0;
+            for (Target t : digs) {
+                BlockPos p = t.pos();
+                if (isReserved(p) || !inRange(feet, p)) continue;
+                double score = p.distSqr(feet) - (p.getY() - feet.getY()) * 4;
+                // While up on temporary blocks, finish what is within reach first.
+                if (!trail.isEmpty() && !PathFinder.inReach(feet, p)) score += 10000;
+                if (isBetterTarget(score, p, t.id(), bestScore, best)) {
+                    best = t;
+                    bestScore = score;
+                }
+            }
+            // Drop entries that are already gone or no longer safe, and choose again.
+            if (best == null || stillNeeded(mc, best)) return best;
+            digs.remove(best);
+        }
+    }
+
     private static boolean isReserved(BlockPos pos) {
         if (skipped.contains(pos)) return true;
         for (PathFinder.Step step : trail) {
@@ -984,7 +1061,7 @@ public final class Pilot {
         if (Math.abs(score - bestScore) > 1.0e-6) return false;
 
         BlockPos current = best.pos();
-        if (candidate.getY() != current.getY()) return candidate.getY() < current.getY();
+        if (candidate.getY() != current.getY()) return candidate.getY() > current.getY();
         if (candidate.getX() != current.getX()) return candidate.getX() < current.getX();
         if (candidate.getZ() != current.getZ()) return candidate.getZ() < current.getZ();
         return id < best.id();
