@@ -6,6 +6,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.ChatFormatting;
@@ -362,7 +363,7 @@ public final class Pilot {
     private static void sayWithLinks(String text, String[]... links) {
         LocalPlayer player = Minecraft.getInstance().player;
         if (player == null) return;
-        Component message = Component.literal("[BuildPilot] ")
+        MutableComponent message = Component.literal("[BuildPilot] ")
                 .withStyle(style -> style.withColor(ChatFormatting.GOLD).withBold(true))
                 .append(Component.literal(text).withStyle(ChatFormatting.WHITE));
         for (String[] link : links) {

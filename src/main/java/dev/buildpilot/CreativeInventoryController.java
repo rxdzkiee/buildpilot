@@ -18,6 +18,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
 import dev.buildpilot.mixin.CreativeInventoryScreenAccessor;
+import dev.buildpilot.mixin.AbstractContainerScreenAccessor;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -204,10 +205,11 @@ final class CreativeInventoryController {
         if (searchTab == null) throw new IllegalStateException("Creative search tab is unavailable");
 
         CreativeInventoryScreenAccessor accessor = (CreativeInventoryScreenAccessor) (Object) screen;
+        AbstractContainerScreenAccessor geometry = (AbstractContainerScreenAccessor) (Object) screen;
         // Select the Search tab by sending a normal left-click through the screen, rather than
         // invoking its private tab-selection method or changing the menu programmatically.
-        double tabX = screen.getLeftPos() + accessor.buildPilotGetTabX(searchTab) + 14.0;
-        double tabY = screen.getTopPos() + accessor.buildPilotGetTabY(searchTab) + 14.0;
+        double tabX = geometry.buildPilotGetLeftPos() + accessor.buildPilotGetTabX(searchTab) + 14.0;
+        double tabY = geometry.buildPilotGetTopPos() + accessor.buildPilotGetTabY(searchTab) + 14.0;
         click(screen, tabX, tabY);
         searchBox = accessor.buildPilotGetSearchBox();
         if (searchBox == null) throw new IllegalStateException("Creative search field is unavailable");
@@ -374,8 +376,9 @@ final class CreativeInventoryController {
 
     private static void clickSlot(CreativeModeInventoryScreen screen, int menuSlot) {
         Slot slot = screen.getMenu().getSlot(menuSlot);
-        double x = screen.getLeftPos() + slot.x + 8.0;
-        double y = screen.getTopPos() + slot.y + 8.0;
+        AbstractContainerScreenAccessor geometry = (AbstractContainerScreenAccessor) (Object) screen;
+        double x = geometry.buildPilotGetLeftPos() + slot.x + 8.0;
+        double y = geometry.buildPilotGetTopPos() + slot.y + 8.0;
         click(screen, x, y);
     }
 

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "buildpilot",
-  "version": "1.2.9",
+  "version": "1.2.10",
   "name": "BuildPilot",
   "description": "Creative-aware schematic building, survival chest preparation, smooth input, actionbar status, and underground-only cave warnings.",
   "environment": "client",

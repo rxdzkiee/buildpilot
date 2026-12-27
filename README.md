@@ -1,4 +1,4 @@
-# BuildPilot 1.2.9
+# BuildPilot 1.2.10
 
 BuildPilot is a client-side Fabric assistant for building visible BuildPrint schematics. It searches nearby schematic work around the player, plans routes in small steps, clears safe obstructions before placement, and provides survival preparation and restocking tools.
 
@@ -42,7 +42,7 @@ Creative mode skips the Survival chest setup and survival-only food, armor, dura
 - Building utilities: torches, water bucket, scaffolding, and cobblestone.
 - Block types reported as missing in the nearby visible BuildPrint schematic area (20 blocks horizontally and 8 vertically).
 
-BuildPilot opens the vanilla Creative inventory and navigates its Search tab to find common tools, building utilities, and each unique block item still missing in the nearby visible schematic area. It copies items into empty hotbar slots first, then empty main-inventory slots. If a needed item is already in the main inventory, it moves that item to an empty hotbar slot when possible. The scan is spread across ticks to limit frame spikes. When the loadout is ready, close the Creative inventory to resume building. Disable this behavior with `/buildpilot creativeloadout false` or the settings screen.
+BuildPilot opens the vanilla Creative inventory and navigates its Search tab to find common tools, building utilities, and each unique block item still missing in the nearby visible schematic area. It calculates tab and slot screen positions through a small accessor for the vanilla container-screen origin, then sends ordinary left-click events to the screen. It copies items into empty hotbar slots first, then empty main-inventory slots. If a needed item is already in the main inventory, it moves that item to an empty hotbar slot when possible. The scan is spread across ticks to limit frame spikes. When the loadout is ready, close the Creative inventory to resume building. Disable this behavior with `/buildpilot creativeloadout false` or the settings screen.
 
 All Creative loadout transfers are driven through the vanilla inventory screen's keyboard/text and left-mouse UI event handlers. BuildPilot does not write to inventory containers, call low-level container-click APIs, construct packets, or inject custom packets. In multiplayer, vanilla Minecraft still performs normal server synchronization for ordinary GUI clicks; changing server-visible inventory without that normal synchronization is not possible. Existing occupied slots are preserved, and the automation does not drop items. Schematic placement remains delegated to BuildPrint; Creative mode does not bypass BuildPrint or server permissions.
 
