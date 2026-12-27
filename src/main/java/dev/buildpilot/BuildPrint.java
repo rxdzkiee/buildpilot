@@ -100,6 +100,11 @@ final class BuildPrint {
         }
     }
 
+    /** The blueprint before turning: size, palette and one palette index per block. */
+    static Map<?, ?> snapshot(int id) {
+        return (Map<?, ?>) call(P, "snapshot", new Class<?>[]{int.class}, id);
+    }
+
     static boolean allows(String feature) {
         return (Boolean) call("BuildprintRules", "allows", new Class<?>[]{String.class}, feature);
     }

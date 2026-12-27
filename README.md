@@ -10,7 +10,7 @@ A client-side Fabric mod that walks, builds and breaks along a [BuildPrint](#req
 - **Auto eat:** food when hungry, golden apples when health is low.
 - **Restocking:** blocks and food from chests you mark.
 - **In-game settings:** saved between sessions.
-- **Continuous work:** goes straight from one block to the next, with no scan or queue.
+- **Continuous work:** goes straight from one block to the next, with no area search or queue.
 - **Low-end mode:** small per-tick limits for block searching and pathfinding.
 - **Natural pacing:** smooth head turns, real key presses and brief action delays without randomizing the block order.
 - **Clear feedback:** live action bar and coloured chat with clickable buttons.
@@ -117,9 +117,9 @@ Use the in-game menu. Settings are stored in `config/buildpilot.json`. Health is
 
 ## Work order
 
-There is no background scan or task queue. When BuildPilot finishes a block it looks at the blocks touching it, then outward from your feet, and takes the next one in the same tick when it is nearby. It fixes wrong blocks first, then fills gaps from the lowest level, then clears extras from the highest.
+BuildPilot takes block positions from BuildPrint's blueprint data and works through them in order: bottom layer first, row by row, turning back at the end of each row. It does not search the area around you.
 
-A distant block can take a few ticks to find. Searching and pathfinding are each limited to about 4 ms per tick in low-end mode, and 8 ms and 6 ms otherwise.
+For each position it still asks BuildPrint whether the block is already right. It keeps its place, so this does not start over after every block. Positions outside the range setting are passed over. If anything changed during a pass, it goes through the blueprint once more.
 
 ## Climbing
 
@@ -201,7 +201,7 @@ Requires JDK 25 and Gradle 9.9.4.
 gradle build
 ```
 
-The jar is written to `build/libs/buildpilot-1.8.0.jar`.
+The jar is written to `build/libs/buildpilot-1.9.0.jar`.
 
 The included GitHub Actions workflow builds every push and pull request. Pushing a `v*` tag also publishes a release.
 
@@ -258,3 +258,7 @@ BuildPilot makes no attempt to evade anticheat. Use it only where automation is 
 - Fixed high blocks being reported unreachable although temporary blocks were available.
 - Removed the background scan and task queue.
 - Shortened waits for route finding and blocks that cannot be placed.
+
+## Changes in 1.9.0
+
+- Block positions now come from BuildPrint's blueprint data, in layer and row order. The nearby search was removed.

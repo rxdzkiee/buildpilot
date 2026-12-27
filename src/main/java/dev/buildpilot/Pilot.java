@@ -33,7 +33,9 @@ public final class Pilot {
     private static BlockPos lastWorked;
     private static Deque<PathFinder.Step> path;
     private static PathFinder.Search pathSearch;
-    private static Picker finder;
+    private static Plan plan;
+    /** Changes made before this pass through the blueprint. */
+    private static int doneAtPass;
     private static boolean warned;
     /** Fixed flying waypoint for the active Creative-mode target. */
     private static BlockPos flyingGoal;
@@ -95,7 +97,7 @@ public final class Pilot {
         lastWorked = null;
         path = null;
         pathSearch = null;
-        finder = null;
+        plan = null;
         lacking = null;
         warned = false;
         flyingGoal = null;
@@ -122,7 +124,7 @@ public final class Pilot {
     /** Drops all plans when the player changes the layer view. */
     private static void followLayers() {
         if (!Layers.refresh()) return;
-        finder = null;
+        plan = null;
         lacking = null;
         protectedBlocks.clear();
         unsupported.clear();
@@ -142,7 +144,7 @@ public final class Pilot {
     static void stop(String reason) {
         if (!running) return;
         running = false;
-        finder = null;
+        plan = null;
         flyingGoal = null;
         pathSearch = null;
         Backpack.reset(Minecraft.getInstance());
@@ -912,30 +914,33 @@ public final class Pilot {
         return new Target(id, pos.immutable(), dig);
     }
 
-    /** The next block to work on. Nearby ones are found within the same tick. */
+    /** The next block in blueprint order, or null if this tick found none. */
     private static Target nextTarget(Minecraft mc) {
-        BlockPos center = mc.player.blockPosition();
-        if (finder == null) {
+        if (plan == null) {
             protectedBlocks.clear();
             unsupported.clear();
             lacking = null;
-            finder = new Picker(mc, center, CONFIG.searchWide, CONFIG.searchHigh);
+            doneAtPass = done;
+            plan = new Plan(mc);
         }
-        if (!finder.advance(mc, lastWorked, CONFIG.lowEnd ? 4_000_000L : 8_000_000L)) {
-            status = "Looking further out...";
+        if (!plan.advance(mc, CONFIG.lowEnd ? 4_000_000L : 8_000_000L)) {
+            status = "Reading blueprint...";
             return null;
         }
-        Target best = finder.result();
-        boolean noBuild = !finder.hasBuild();
-        finder = null;
+        Target best = plan.result();
         if (best != null) return best;
-        if (trail.isEmpty() && CONFIG.breaking) best = leftover(mc, center);
+
+        // The end of the blueprint.
+        boolean noBuild = !plan.hasBuild();
+        String problem = plan.problem();
+        plan = null;
+        if (trail.isEmpty() && CONFIG.breaking) best = leftover(mc, mc.player.blockPosition());
         if (best != null) return best;
         if (!trail.isEmpty()) {
             retreating = true;
-        } else if (!skipped.isEmpty() && done > doneAtRetry) {
+        } else if (done > doneAtPass) {
+            // Something changed, so blocks passed over may be possible now.
             skipped.clear();
-            doneAtRetry = done;
         } else if (lacking != null) {
             Item need = lacking;
             if (creative(mc.player)) {
@@ -944,6 +949,8 @@ public final class Pilot {
             } else if (!Restock.request(mc, item -> item.is(need))) {
                 stop("no blocks left, need " + new ItemStack(need).getHoverName().getString());
             }
+        } else if (problem != null) {
+            stop(problem);
         } else if (noBuild) {
             stop("no BuildPrint schematic is loaded in this dimension");
         } else if (skipped.isEmpty() && protectedBlocks.isEmpty() && unsupported.isEmpty()) {
