@@ -50,12 +50,18 @@ final class SiteScanner {
 
     private SiteScanner(Minecraft mc) {
         BlockPos center = mc.player.blockPosition();
+        // Cave checks are intentionally disabled unless the player and the schematic both
+        // have solid overhead cover. This prevents surface bases from being labelled as caves.
+        if (mc.level.canSeeSky(center)) {
+            finished = true;
+            return;
+        }
         String dimension = mc.level.dimension().identifier().toString();
         try {
             for (int id : BuildPrint.ids()) {
                 if (!BuildPrint.visible(id) || !dimension.equals(BuildPrint.dimension(id))) continue;
                 int[] b = BuildPrint.bounds(id);
-                if (!validBounds(b)) continue;
+                if (!validBounds(b) || !schematicIsUnderground(mc, b)) continue;
 
                 int scanMinX = Math.max(b[0] - SHELL_RANGE, center.getX() - HORIZONTAL_RANGE);
                 int scanMaxX = Math.min(b[3] + SHELL_RANGE, center.getX() + HORIZONTAL_RANGE);
@@ -78,9 +84,10 @@ final class SiteScanner {
     }
 
     static void start(Minecraft mc) {
-        active = Pilot.CONFIG.caveWarnings ? new SiteScanner(mc) : null;
+        active = Pilot.CONFIG.caveWarnings && mc != null && mc.player != null && mc.level != null
+                ? new SiteScanner(mc) : null;
         if (active != null && !active.finished) {
-            Pilot.say("Checking the nearby schematic area for caves and holes...");
+            Pilot.say("Underground site check: scanning only because both you and the schematic are underground.");
         }
     }
 
@@ -88,6 +95,13 @@ final class SiteScanner {
         if (active == null || active.finished || !Pilot.CONFIG.caveWarnings) return;
         if (mc == null || mc.player == null || mc.level == null) {
             active = null;
+            return;
+        }
+        // The player must remain underground for the duration of the incremental scan.
+        // If they leave the cave, stop instead of continuing an inspection from the surface.
+        if (mc.level.canSeeSky(mc.player.blockPosition())) {
+            active = null;
+            Pilot.status = "Cave inspection skipped: player is not underground";
             return;
         }
         active.advance(mc);
@@ -226,6 +240,34 @@ final class SiteScanner {
             }
         }
         return solidSides >= 2;
+    }
+
+    private static boolean schematicIsUnderground(Minecraft mc, int[] bounds) {
+        // Sample the air immediately above the schematic, not the topmost schematic blocks.
+        // A solid roof block in an otherwise surface build must not count as underground cover.
+        int y = bounds[4] + 1;
+        if (y >= mc.level.getMaxY()) return false;
+        int midX = bounds[0] + (bounds[3] - bounds[0]) / 2;
+        int midZ = bounds[2] + (bounds[5] - bounds[2]) / 2;
+        int[][] samples = {
+                {midX, midZ},
+                {bounds[0], bounds[2]},
+                {bounds[0], bounds[5]},
+                {bounds[3], bounds[2]},
+                {bounds[3], bounds[5]}
+        };
+        int loaded = 0;
+        int covered = 0;
+        for (int[] sample : samples) {
+            BlockPos pos = new BlockPos(sample[0], y, sample[1]);
+            if (!mc.level.hasChunkAt(pos)) continue;
+            loaded++;
+            if (!mc.level.canSeeSky(pos)) covered++;
+        }
+        // Require at least three loaded samples and majority cover immediately above the
+        // schematic's highest blocks, so a surface build is not cave-scanned merely because
+        // its own roof blocks are solid.
+        return loaded >= 3 && covered >= 3;
     }
 
     private static boolean validBounds(int[] b) {

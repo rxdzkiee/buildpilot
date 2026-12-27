@@ -1,134 +1,139 @@
-# BuildPilot
+# BuildPilot 1.2.9
 
-BuildPilot is a client-side building assistant for **Minecraft Java Edition 26.3**. With a schematic loaded in BuildPrint, it finds nearby work, walks to the next block, places required blocks, removes incorrect or extra blocks, clears permitted obstacles, and uses temporary pillars for difficult climbs.
-
-Optional survival assistance can eat food, use golden apples, equip armor, move weapons and supplies from the main inventory into the hotbar, and defend against nearby hostile mobs with swords, axes, shields, and totems. When chest restocking is enabled, opening a chest-style container also lets BuildPilot collect only the building and survival supplies it currently needs.
+BuildPilot is a client-side Fabric assistant for building visible BuildPrint schematics. It searches nearby schematic work around the player, plans routes in small steps, clears safe obstructions before placement, and provides survival preparation and restocking tools.
 
 ## Requirements
 
-- Minecraft Java Edition 26.3
-- Java 25
-- Fabric Loader 0.19.5 or newer for Minecraft 26.3
-- Fabric API 0.170.0+26.3
-- BuildPrint for Minecraft 26.3
-
-Use matching versions of Minecraft, Fabric Loader, Fabric API, and BuildPrint. BuildPilot requires BuildPrint to be installed.
+- Minecraft **26.3**
+- Java **25**
+- Fabric Loader **0.19.5** or newer
+- Fabric API **0.170.0+26.3** or compatible
+- BuildPrint installed and a schematic loaded and visible in the current dimension
 
 ## Installation
 
 1. Install Fabric Loader for Minecraft 26.3.
-2. Put Fabric API and BuildPrint in your Minecraft `mods` folder.
-3. Put the BuildPilot JAR in the same `mods` folder.
-4. Start Minecraft using your Fabric 26.3 profile.
+2. Install Fabric API and BuildPrint.
+3. Put the BuildPilot JAR in your `mods` folder.
+4. Launch Minecraft and load/show a schematic in BuildPrint.
+5. Press **O** to open BuildPilot settings. Use **Start** to begin.
 
-## Getting started
+The `O` key opens settings. The mod can also be controlled with `/buildpilot` commands.
 
-1. Enter a world or server where automation is allowed.
-2. Load a schematic in BuildPrint and turn BuildPrint's Excavator feature off.
-3. Carry the blocks needed for the schematic and suitable tools. Dirt, cobblestone, cobbled deepslate, and netherrack can be used for temporary pillars.
-4. Carry food, golden apples, a sword or axe, armor, a shield, and a totem when available.
-5. Stand near the schematic and run `/buildpilot start`, or press **O** to open the control screen.
+## First start in Survival
 
-BuildPilot searches within 20 blocks horizontally and 8 blocks vertically around the player. Target scanning and route planning are split into small per-tick work batches, and the next nearby task is prepared while the current task is underway. This limits large single-tick workloads on slower computers.
+By default, BuildPilot performs a supply setup before its first Survival build start in each world session:
 
-For underground bases, BuildPilot checks the nearby loaded schematic area for dark air cavities and deep vertical holes. It warns in chat when a cave-like opening or drop shaft touches or overlaps the schematic. With **Clear nearby blocks before placing** enabled, it prioritizes safe extra and incorrect blocks in the current nearby search area before placing new blocks. This is a local excavation-first workflow: it does not scan or act on distant schematic sections outside the normal player-centered search range.
+1. Load and show the schematic in BuildPrint.
+2. Stand near a chest, trapped chest, barrel, or ender chest that contains supplies.
+3. Run `/buildpilot start` or press Start in the settings screen.
+4. Open the supply container. BuildPilot checks nearby schematic demand and transfers useful supplies using normal inventory quick-move actions.
+5. Close the container. BuildPilot automatically starts the build.
 
-## Controls and settings
+The setup pass looks for required building blocks, temporary-pillar blocks, usable tools, better armor, a weapon, a shield, totems, food, golden apples, and configured utility items. It does not empty the chest; unrelated items are left alone. The setup runs even when automatic restocking is disabled, because it is the initial Survival preparation step.
 
-Press **O** or run `/buildpilot gui` to open the control screen.
+Click **Skip setup** in the chat prompt or run `/buildpilot setup skip` to start without a chest. Turn the first-start setup off with `/buildpilot setupchest false`, or use the settings screen. After the first setup has completed in a world session, later starts do not require another setup pass.
 
-| Setting | What it does |
-|---|---|
-| Placing | Enables schematic block placement through BuildPrint's supported printer integration. |
-| Breaking | Allows extra, incorrect, or incorrectly oriented blocks to be removed. |
-| Food stop | Hunger threshold for auto-eating. If no suitable food is available and hunger reaches this level, building stops. |
-| Health stop | Health threshold for golden-apple use. It is also the low-health threshold for totem preference and the stop limit when no apple is available. |
-| Keep tool durability | Reserves the configured amount of tool durability. |
-| Break blocks in the way | Allows safe ordinary obstacles to be mined when an open route is unavailable. |
-| Mob defense | Pauses building for nearby hostile mobs. BuildPilot selects a sword or axe, approaches or retreats as appropriate, strafes where there is safe footing, and attacks only when the crosshair is on the target and the vanilla attack cooldown is ready. |
-| Auto eat | Uses suitable food from the hotbar or main inventory when hunger reaches the food threshold. It avoids known harmful foods and items that cannot be eaten directly from the hand. |
-| Auto gaps | Uses a normal golden apple when health reaches the health threshold; an enchanted golden apple is saved for critical health when both types are available. |
-| Auto armor | Equips better available helmets, chestplates, leggings, and boots from the inventory. |
-| Auto shield | Keeps a shield in the offhand when health is not in the low-health totem range and raises it against nearby threats. |
-| Auto totem | Moves a totem into the offhand when health is low. Minecraft activates it automatically if it prevents a fatal hit. |
-| Chest restock | When a chest-style container is open, transfers needed building blocks, replacement tools, better armor, totems, shields, food, golden apples, and selected utility supplies into the player inventory. Unneeded items are left in the container. |
-| Clear nearby blocks before placing | Prioritizes safe extra or incorrect blocks in the nearby schematic search window before placing blocks in that same area. This is especially useful when preparing an underground room. |
-| Cave and hole warnings | Performs a low-priority incremental scan around the nearby schematic area and warns about cave-like air cavities or deep holes/drop shafts. |
+## Creative mode
 
-Mining and combat swings use the configured vanilla attack binding (left-click by default). Pillar placement, shield blocking, and consumables use the configured vanilla use binding (right-click by default), so custom mouse bindings are respected. These actions are driven through Minecraft's key mappings rather than direct block-interaction packets. Camera rotation eases toward block and mob targets rather than snapping. Weapons, food, shields, totems, and armor are moved through Minecraft's normal player-inventory menu actions. Schematic placement remains managed by BuildPrint so its placement rules and block-state handling are preserved.
+Creative mode skips the Survival chest setup and survival-only food, armor, durability, and supply checks. By default, BuildPilot opens the vanilla Creative inventory when a build starts and prepares a small loadout:
 
-Opening a menu pauses building and combat automation. Chest restocking is the exception: while a chest-style container is open, BuildPilot checks its contents and uses one normal quick-move action every two ticks. Close the container to resume building and combat. Run `/buildpilot stop` to stop automation and release held controls.
+- Common building tools: netherite pickaxe, axe, shovel, hoe, sword, and shears.
+- Building utilities: torches, water bucket, scaffolding, and cobblestone.
+- Block types reported as missing in the nearby visible BuildPrint schematic area (20 blocks horizontally and 8 vertically).
 
-### Underground bases and excavation
+BuildPilot opens the vanilla Creative inventory and navigates its Search tab to find common tools, building utilities, and each unique block item still missing in the nearby visible schematic area. It copies items into empty hotbar slots first, then empty main-inventory slots. If a needed item is already in the main inventory, it moves that item to an empty hotbar slot when possible. The scan is spread across ticks to limit frame spikes. When the loadout is ready, close the Creative inventory to resume building. Disable this behavior with `/buildpilot creativeloadout false` or the settings screen.
 
-1. Load the underground schematic in BuildPrint and make sure it is visible in the current dimension.
-2. Stand near the schematic, preferably at the entrance or a safe position with solid footing.
-3. Keep **Breaking** and **Clear nearby blocks before placing** enabled. Carry a suitable pickaxe and enough building blocks.
-4. Start BuildPilot. It validates that a visible schematic with usable bounds is available, then starts a gradual nearby site scan.
-5. Read any chat warnings before letting the builder proceed. A cave warning means a dark air cavity may touch the schematic; a hole warning means a deep air shaft or drop was found near the schematic floor. Inspect the area and add supports or barriers yourself where needed.
+All Creative loadout transfers are driven through the vanilla inventory screen's keyboard/text and left-mouse UI event handlers. BuildPilot does not write to inventory containers, call low-level container-click APIs, construct packets, or inject custom packets. In multiplayer, vanilla Minecraft still performs normal server synchronization for ordinary GUI clicks; changing server-visible inventory without that normal synchronization is not possible. Existing occupied slots are preserved, and the automation does not drop items. Schematic placement remains delegated to BuildPrint; Creative mode does not bypass BuildPrint or server permissions.
 
-During building, the target search prefers safe `EXTRA` and `WRONG_BLOCK` excavation targets over `MISSING` placement targets in its active player-centered search window. Once no safe excavation target remains in that nearby window, it can begin placing there. It repeats this as the player and active search area move. It does not excavate the entire distant schematic in one pass, and it will not intentionally break blocks with block entities or blocks next to fluids.
+## Building behavior
 
-Use `/buildpilot excavatefirst false` to disable the excavation-first priority, or `/buildpilot cavewarnings false` to disable the site warnings. Both settings are saved.
+- The target finder searches a **20-block horizontal** and **8-block vertical** area around the player.
+- Target selection and route planning are split across ticks to reduce frame spikes.
+- With **Clear nearby blocks before placing** enabled, safe extra or incorrect schematic blocks in the nearby work area are prioritized before placing missing blocks.
+- Smooth aiming is used for block work and combat.
+- The normal configured vanilla attack and use bindings are used for breaking, placement, shields, and consumables.
+- Opening a screen pauses movement and building. Close the screen to resume.
+
+## Underground checks
+
+Cave and hole inspection runs only when **both** conditions are met:
+
+- The player's current position is not exposed to the sky.
+- At least three of five sampled points one block above the top of a visible nearby schematic are not exposed to the sky.
+
+If either condition is false, the cave/hole scan is skipped. When enabled in an underground location, the scanner checks loaded blocks around the nearby schematic for dark air cavities and deep vertical openings. Warnings are heuristic; inspect the site yourself before building near a detected opening.
+
+## Survival assistance
+
+When enabled, BuildPilot can:
+
+- Eat safe food when hunger is low.
+- Use golden apples when health is low.
+- Equip better vanilla armor and select a suitable weapon.
+- Keep a shield or totem in the offhand depending on health and threats.
+- Defend against nearby hostile mobs and avoid unsafe movement where possible.
+- Move supplies between inventory and hotbar through the normal inventory menu.
+
+Combat assistance is a survival aid, not a guarantee against death. It does not target other players or provide a complete PvP system.
 
 ## Chest restocking
 
-Leave **Chest restock** enabled and open a normal chest, trapped chest, barrel, or ender chest. BuildPilot moves only useful items, and does not empty the container:
+With **Chest restock** enabled, opening a chest-style container triggers a rate-limited restock pass. It can retrieve useful schematic blocks, temporary-pillar blocks, replacement tools, better armor or weapons, shields, totems, food, golden apples, and selected utilities. Only items that match configured needs are transferred.
 
-- **Building blocks:** checks missing schematic blocks within 20 blocks horizontally and 8 blocks vertically of the player, then tops up matching block types toward one stack each. It also keeps a supply of dirt, cobblestone, cobbled deepslate, or netherrack for temporary climbing pillars.
-- **Tools:** brings in a missing pickaxe, axe, shovel, or hoe, or a more durable replacement when the current tool of that type is nearly worn out.
-- **Armor and combat gear:** brings better vanilla armor, an improved sword or axe, a shield when none is available, and totems when the player has fewer than two.
-- **Food and recovery:** tops up safe food, golden apples, and other useful supplies when the related survival options are enabled.
-- **Utilities:** can collect arrows when a bow or crossbow is carried, plus torches, ender pearls, ladders, water buckets, and fireworks for an elytra.
+Run `/buildpilot restocknow` to request another pass in the currently open or next opened chest. Supported containers are chest-style menus such as chests, trapped chests, barrels, and ender chests.
 
-Transfers are rate-limited and use the container's normal quick-move action. Build-item detection is incremental, so a large schematic does not trigger a single large scan on one game tick. If you add items to the chest after the pass finishes, run `/buildpilot restocknow` to request another pass. Use `/buildpilot restock false` to disable chest restocking, `/buildpilot restockblocks false` to stop schematic block collection, or `/buildpilot restockutilities false` to stop utility collection.
+## Chat, links, and actionbar
+
+BuildPilot uses colored chat messages for important events. Help and setup messages include clickable command links. The actionbar displays the current state—such as setup, scanning, routing, excavation, placement, combat, or restocking—so routine progress does not flood chat.
+
+Run `/buildpilot help` for clickable quick actions.
 
 ## Commands
 
 | Command | Description |
 |---|---|
-| `/buildpilot start` | Start BuildPilot. |
-| `/buildpilot stop` | Stop BuildPilot and release its controls. |
+| `/buildpilot start` | Start building, or begin first-start Survival preparation. |
+| `/buildpilot stop` | Stop automation and release held controls. |
 | `/buildpilot status` | Show the current status. |
-| `/buildpilot gui` | Open the settings screen. |
-| `/buildpilot food <value>` | Set the food threshold (0–20). |
-| `/buildpilot health <value>` | Set the health threshold (0–20). |
-| `/buildpilot reserve <value>` | Set the tool-durability reserve (0–55). |
-| `/buildpilot place true|false` | Enable or disable schematic placing. |
-| `/buildpilot break true|false` | Enable or disable block breaking. |
-| `/buildpilot clearpath true|false` | Enable or disable safe obstacle clearing. |
+| `/buildpilot help` | Show clickable quick actions. |
+| `/buildpilot gui` | Open settings. |
+| `/buildpilot setup skip` | Skip the pending Survival chest setup. |
+| `/buildpilot setupchest true|false` | Enable or disable first-start Survival setup. |
+| `/buildpilot creativeloadout true|false` | Enable or disable Creative inventory loadout preparation. |
+| `/buildpilot place true|false` | Enable or disable schematic placement. |
+| `/buildpilot break true|false` | Enable or disable schematic breaking. |
+| `/buildpilot clearpath true|false` | Enable or disable safe path clearing. |
 | `/buildpilot fight true|false` | Enable or disable hostile-mob defense. |
 | `/buildpilot autoeat true|false` | Enable or disable automatic food use. |
 | `/buildpilot autogap true|false` | Enable or disable automatic golden-apple use. |
-| `/buildpilot autoarmor true|false` | Enable or disable automatic armor equipment. |
-| `/buildpilot autoshield true|false` | Enable or disable shield equipment and blocking. |
-| `/buildpilot autototem true|false` | Enable or disable low-health totem preference. |
-| `/buildpilot restock true|false` | Enable or disable chest restocking. |
-| `/buildpilot restockblocks true|false` | Enable or disable schematic building-block restocking. |
-| `/buildpilot restockutilities true|false` | Enable or disable utility-item restocking. |
-| `/buildpilot restocknow` | Request another restock pass in the currently open or next opened chest-style container. |
-| `/buildpilot excavatefirst true|false` | Prefer nearby safe excavation targets before block placement. |
-| `/buildpilot cavewarnings true|false` | Enable or disable cave and hole warnings around the nearby schematic area. |
+| `/buildpilot autoarmor true|false` | Enable or disable armor upgrades. |
+| `/buildpilot autoshield true|false` | Enable or disable shield management. |
+| `/buildpilot autototem true|false` | Enable or disable totem management. |
+| `/buildpilot restock true|false` | Enable or disable chest restocking after initial setup. |
+| `/buildpilot restockblocks true|false` | Enable or disable schematic block restocking. |
+| `/buildpilot restockutilities true|false` | Enable or disable utility restocking. |
+| `/buildpilot restocknow` | Request another chest restock pass. |
+| `/buildpilot excavatefirst true|false` | Prioritize nearby safe excavation before placement. |
+| `/buildpilot cavewarnings true|false` | Enable or disable underground cave/hole warnings. |
+| `/buildpilot food <0-20>` | Set the food threshold. |
+| `/buildpilot health <0-20>` | Set the health threshold. |
+| `/buildpilot reserve <0-55>` | Set the minimum tool durability reserve. |
 
 Settings are saved in `config/buildpilot.json`.
 
-## Safety and limitations
+## Limitations and safety
 
-- Use BuildPilot only in single-player worlds or on servers where automation is permitted. Server permissions and BuildPrint rules can still deny building or breaking.
-- Hostile-mob defense is a survival aid, not a guarantee against death. Multiple mobs, bosses, creeper explosions, ranged attacks, hazards, lag, and server-side rules can overwhelm it. Keep good equipment and monitor the player.
-- Combat targets hostile mobs, not other players. It uses vanilla key bindings, the crosshair target, and the vanilla attack cooldown. It is not a full PvP combat bot.
-- Food, golden apples, weapons, shields, totems, and armor can be carried or collected from a chest-style container. Chest restocking does not take unrelated items and does not automatically empty storage. It currently targets chest-style menus (chests, trapped chests, barrels, and ender chests), not every workstation or shulker-box menu.
-- Armor selection compares vanilla armor material tier and remaining durability. It does not fully evaluate every enchantment combination, custom item, or modded armor item.
-- Obstacle clearing avoids containers, blocks with block entities, fluids, blocks adjacent to fluids, and blocks needed by the schematic. It can still remove ordinary terrain or walls outside the schematic. Disable **Break blocks in the way** near areas you want to preserve.
-- Temporary pillars use dirt, cobblestone, cobbled deepslate, or netherrack and are removed during descent. Keep enough blocks available for the climb.
-- Target scanning, route planning, and the underground site inspection are incremental, but world changes, aiming time, game performance, and network latency can still delay individual actions.
-- Cave and hole detection is heuristic. It identifies dark connected air pockets and deep vertical air shafts near or overlapping the nearby schematic area; it cannot guarantee detection of every cave, water-filled cavity, concealed ravine, or hazard outside loaded chunks.
-- Excavation-first priority applies to the current nearby player-centered search area (20 blocks horizontally and 8 vertically). A distant schematic section is checked when it comes into the normal nearby search range; BuildPilot does not do a global distant search.
-- The schematic preflight requires at least one visible BuildPrint placement in the current dimension with valid bounds. If the schematic is hidden, unloaded, or belongs to another dimension, BuildPilot asks you to load/show the correct schematic before starting.
+- Use automation only in worlds/servers where it is permitted. BuildPrint rules and server permissions remain authoritative.
+- The player and world must be loaded, and the schematic must be visible in the same dimension.
+- Underground detection samples loaded world positions. Unloaded chunks are ignored; cave/hole detection can miss hidden or water-filled cavities.
+- Excavation-first applies to the active nearby search area, not the entire distant schematic. Obstacle clearing avoids block entities and nearby fluids but can still remove ordinary terrain; disable it near areas you want to preserve.
+- Creative mode uses the vanilla Creative inventory UI to collect a bounded loadout; it preserves occupied slots and does not bypass BuildPrint placement rules.
+- Route, scan, combat, and inventory actions are incremental/rate-limited, but lag, world changes, server latency, and difficult terrain can still delay actions.
 
-## Building from source
+## Build from source
 
-1. Install JDK 25 and Gradle 9.9.4.
-2. Open a terminal in the project folder (the folder containing `build.gradle`).
-3. Run `gradle build`.
+1. Install JDK 25.
+2. Open a terminal in the project folder.
+3. Run `gradle clean build` with Gradle 9.9.4 or the compatible Gradle version required by Fabric Loom.
 4. Find the mod JAR in `build/libs/`.

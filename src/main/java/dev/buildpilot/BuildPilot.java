@@ -36,8 +36,10 @@ public class BuildPilot implements ClientModInitializer {
                 openScreen = false;
                 mc.gui.setScreen(new PilotScreen());
             }
+            CreativeInventoryController.tick(mc);
             Pilot.tick(mc);
             ChestRestockController.tick(mc);
+            Pilot.updateActionbar(mc);
         });
 
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, access) -> dispatcher.register(
@@ -45,6 +47,8 @@ public class BuildPilot implements ClientModInitializer {
                         .then(literal("start").executes(c -> { Pilot.start(); return 1; }))
                         .then(literal("stop").executes(c -> { Pilot.stop("stopped by you"); return 1; }))
                         .then(literal("status").executes(c -> { Pilot.say(Pilot.status); return 1; }))
+                        .then(literal("help").executes(c -> { Pilot.showHelp(); return 1; }))
+                        .then(literal("setup").then(literal("skip").executes(c -> { Pilot.skipStartupSetup(); return 1; })))
                         .then(literal("gui").executes(c -> { openScreen = true; return 1; }))
                         .then(number("food", v -> Pilot.CONFIG.minFood = v, 20))
                         .then(number("health", v -> Pilot.CONFIG.minHealth = v, 20))
@@ -61,6 +65,8 @@ public class BuildPilot implements ClientModInitializer {
                         .then(booleanSetting("restockutilities", v -> Pilot.CONFIG.autoRestockUtilities = v))
                         .then(booleanSetting("excavatefirst", v -> Pilot.CONFIG.excavateFirst = v))
                         .then(booleanSetting("cavewarnings", v -> Pilot.CONFIG.caveWarnings = v))
+                        .then(booleanSetting("setupchest", v -> Pilot.CONFIG.startupChestSetup = v))
+                        .then(booleanSetting("creativeloadout", v -> Pilot.CONFIG.creativeAutoLoadout = v))
                         .then(literal("restocknow").executes(c -> {
                             ChestRestockController.request();
                             Pilot.say("Chest restock queued. Open a chest-style container or keep it open.");

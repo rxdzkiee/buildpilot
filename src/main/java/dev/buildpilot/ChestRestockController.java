@@ -36,6 +36,7 @@ final class ChestRestockController {
     private static boolean completed;
     private static int movedStacks;
     private static boolean requestPending;
+    private static boolean setupSession;
     private static BuildDemandScan buildScan;
 
     private ChestRestockController() {}
@@ -45,17 +46,25 @@ final class ChestRestockController {
         requestPending = true;
     }
 
+    static boolean isActive() { return activeMenuId != -1; }
+
     static void tick(Minecraft mc) {
-        if (mc == null || mc.player == null || mc.level == null || mc.gameMode == null
-                || !Pilot.CONFIG.autoRestock) {
-            clearSession();
+        if (mc == null || mc.player == null || mc.level == null || mc.gameMode == null) {
+            clearSession(false, mc);
             return;
         }
-
+        if (!Pilot.CONFIG.autoRestock && !Pilot.isStartupSetupPending()) {
+            clearSession(false, mc);
+            return;
+        }
         LocalPlayer player = mc.player;
+        if (player.hasInfiniteMaterials() && !Pilot.isStartupSetupPending()) {
+            clearSession(false, mc);
+            return;
+        }
         if (!(mc.gui.screen() instanceof ContainerScreen)
                 || !(player.containerMenu instanceof ChestMenu menu)) {
-            clearSession();
+            clearSession(activeMenuId != -1, mc);
             return;
         }
 
@@ -99,7 +108,9 @@ final class ChestRestockController {
         // progress. Do not declare completion until the nearby building-item scan is finished.
         if (buildScan != null && !buildScan.finished()) return;
         completed = true;
-        Pilot.status = movedStacks > 0 ? "Chest restock complete" : "No needed supplies in chest";
+        Pilot.status = Pilot.isStartupSetupPending()
+                ? "Supply check complete - close chest to start"
+                : movedStacks > 0 ? "Chest restock complete" : "No needed supplies in chest";
         if (movedStacks > 0) Pilot.say("Restocked " + movedStacks + " stack(s) from the chest.");
     }
 
@@ -108,16 +119,21 @@ final class ChestRestockController {
         nextTransferTick = mc.level.getGameTime();
         completed = false;
         movedStacks = 0;
+        setupSession = Pilot.isStartupSetupPending();
         buildScan = new BuildDemandScan(mc);
-        Pilot.status = "Checking chest supplies";
+        Pilot.status = setupSession ? "Startup setup: collecting supplies" : "Checking chest supplies";
     }
 
-    private static void clearSession() {
+    private static void clearSession(boolean finishSetup, Minecraft mc) {
+        boolean shouldFinishSetup = finishSetup && setupSession;
+        int stacks = movedStacks;
         activeMenuId = -1;
         nextTransferTick = 0;
         completed = false;
         movedStacks = 0;
+        setupSession = false;
         buildScan = null;
+        if (shouldFinishSetup) Pilot.completeStartupSetup(mc, stacks);
     }
 
     private static int priority(LocalPlayer player, ItemStack stack, Set<Item> buildNeeds) {

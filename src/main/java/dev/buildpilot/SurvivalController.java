@@ -23,6 +23,10 @@ final class SurvivalController {
     static boolean tick(Minecraft mc) {
         LocalPlayer player = mc.player;
         if (player == null || mc.level == null || mc.gameMode == null) return false;
+        if (player.hasInfiniteMaterials()) {
+            if (using) release(mc);
+            return false;
+        }
         long now = mc.level.getGameTime();
 
         if (using) {

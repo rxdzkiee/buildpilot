@@ -37,4 +37,9 @@ final class NativeInput {
     static void releaseUse(Minecraft mc) {
         mc.options.keyUse.setDown(false);
     }
+
+    /** Queues the player's configured inventory key through vanilla key mapping. */
+    static void clickInventory(Minecraft mc) {
+        KeyMapping.click(((KeyMappingAccessor) (Object) mc.options.keyInventory).getBuildPilotBoundKey());
+    }
 }

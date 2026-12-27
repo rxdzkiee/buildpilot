@@ -4,7 +4,8 @@
   "package": "dev.buildpilot.mixin",
   "compatibilityLevel": "JAVA_25",
   "client": [
-    "KeyMappingAccessor"
+    "KeyMappingAccessor",
+    "CreativeInventoryScreenAccessor"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -32,7 +32,11 @@ public class PilotScreen extends Screen {
                 () -> c.excavateFirst = !c.excavateFirst);
         button(12, 0, 200, "Cave and hole warnings: " + onOff(c.caveWarnings),
                 () -> c.caveWarnings = !c.caveWarnings);
-        button(13, 0, 200, "Done", this::onClose);
+        button(13, 0, 98, "Survival setup: " + onOff(c.startupChestSetup),
+                () -> c.startupChestSetup = !c.startupChestSetup);
+        button(13, 102, 98, "Creative loadout: " + onOff(c.creativeAutoLoadout),
+                () -> c.creativeAutoLoadout = !c.creativeAutoLoadout);
+        button(14, 0, 200, "Done", this::onClose);
     }
 
     private static String onOff(boolean value) { return value ? "ON" : "OFF"; }

@@ -33,8 +33,12 @@ public class Config {
     public boolean autoRestockUtilities = true;
     /** Prefer clearing nearby schematic obstructions before placing nearby blocks. */
     public boolean excavateFirst = true;
-    /** Warn about nearby caves, hollow spaces, and vertical holes around the loaded schematic. */
+    /** Warn about nearby caves only when both player and schematic are underground. */
     public boolean caveWarnings = true;
+    /** In Creative, use the vanilla Creative inventory UI to load tools and nearby schematic blocks. */
+    public boolean creativeAutoLoadout = true;
+    /** Ask for a survival supply-chest pass before the first build start in each world session. */
+    public boolean startupChestSetup = true;
 
     private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("buildpilot.json");
 

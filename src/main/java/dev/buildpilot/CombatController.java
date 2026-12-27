@@ -27,6 +27,10 @@ final class CombatController {
     static void maintainEquipment(Minecraft mc) {
         if (mc.player == null || mc.level == null || mc.gameMode == null || mc.gui.screen() != null) return;
         LocalPlayer player = mc.player;
+        if (player.hasInfiniteMaterials()) {
+            if (active) release(mc);
+            return;
+        }
         long now = mc.level.getGameTime();
 
         // Armor swaps are infrequent, but the offhand decision is checked every tick so a totem
@@ -42,6 +46,10 @@ final class CombatController {
     static boolean tick(Minecraft mc) {
         LocalPlayer player = mc.player;
         if (player == null || mc.level == null || mc.gameMode == null) return false;
+        if (player.hasInfiniteMaterials()) {
+            if (active) release(mc);
+            return false;
+        }
         if (!Pilot.CONFIG.autoCombat) {
             if (active) release(mc);
             return false;

@@ -6,6 +6,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.ClickEvent;
+import net.minecraft.network.chat.HoverEvent;
+import net.minecraft.ChatFormatting;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.Item;
@@ -130,7 +133,8 @@ public final class Pilot {
             if (place) {
                 Item item = itemFor(BuildPrint.expected(id, pos.getX(), pos.getY(), pos.getZ()));
                 if (item == Items.AIR) return;
-                if (!has(mc.player, item)) {
+                // Creative players do not need the block in their survival inventory.
+                if (!mc.player.hasInfiniteMaterials() && !has(mc.player, item)) {
                     if (lacking == null) lacking = item;
                     return;
                 }
@@ -177,6 +181,11 @@ public final class Pilot {
     static final Config CONFIG = Config.load();
     static String status = "Idle";
     private static boolean running;
+    private static boolean startupSetupPending;
+    private static boolean startupSetupComplete;
+    private static Object startupSetupWorld;
+    private static long lastActionbarTick = Long.MIN_VALUE / 2;
+    private static String lastActionbarText = "";
     private static boolean digging;
     private static boolean startedWithTool;
     private static Object world;
@@ -216,7 +225,32 @@ public final class Pilot {
     static void start() {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null) return;
-        if (mc.player.hasInfiniteMaterials() || mc.player.isSpectator()) { say("Survival mode only."); return; }
+        if (mc.player.isSpectator()) { say("Spectator mode cannot build. Switch to Creative or Survival first."); return; }
+        if (running) { say("BuildPilot is already running."); return; }
+        if (startupSetupPending) { say("Startup setup is waiting for a supply chest. Close the chest when restocking finishes, or use /buildpilot setup skip."); return; }
+        if (!hasLoadedSchematic(mc)) return;
+
+        if (startupSetupWorld != mc.level) {
+            startupSetupWorld = mc.level;
+            startupSetupComplete = false;
+        }
+
+        // Creative has no hunger, durability, armor, or supply-restock requirement.
+        // Survival performs an initial chest pass once per world session before movement starts.
+        if (!mc.player.hasInfiniteMaterials() && CONFIG.startupChestSetup && !startupSetupComplete) {
+            startupSetupPending = true;
+            status = "Setup: open a supply chest";
+            say("Survival preparation: open a chest, trapped chest, barrel, or ender chest containing building blocks, tools, armor, food, shields, and totems.");
+            sayWithLinks("BuildPilot will collect only useful supplies, then start when you close the container. ",
+                    new String[]{"Skip setup", "/buildpilot setup skip"},
+                    new String[]{"Settings", "/buildpilot gui"});
+            return;
+        }
+        beginRunning(mc);
+    }
+
+    private static void beginRunning(Minecraft mc) {
+        if (mc == null || mc.player == null || mc.level == null || mc.player.isSpectator()) return;
         if (!hasLoadedSchematic(mc)) return;
         skipped.clear();
         redone.clear();
@@ -234,14 +268,52 @@ public final class Pilot {
         resetRoutePlanning();
         world = mc.level;
         lastPos = mc.player.position();
-        startedWithTool = hasTool(mc.player);
+        startedWithTool = mc.player.hasInfiniteMaterials() || hasTool(mc.player);
         running = true;
-        status = "Running";
+        status = mc.player.hasInfiniteMaterials() ? "Creative build running" : "Survival build running";
         SiteScanner.start(mc);
-        say("Started. Nearby excavation is prioritised before placement. Open any menu to pause.");
+        say(mc.player.hasInfiniteMaterials()
+                ? "Creative mode enabled. Survival supply checks are bypassed; BuildPrint still controls schematic placement."
+                : "Started. Nearby excavation is prioritised before placement. Open a container to pause building.");
+    }
+
+    static boolean isStartupSetupPending() { return startupSetupPending; }
+
+    static void completeStartupSetup(Minecraft mc, int movedStacks) {
+        if (!startupSetupPending) return;
+        if (mc == null || mc.player == null || mc.level == null || mc.level != startupSetupWorld) {
+            startupSetupPending = false;
+            status = "Setup cancelled: world changed";
+            return;
+        }
+        startupSetupPending = false;
+        startupSetupComplete = true;
+        status = "Supply setup complete";
+        say(movedStacks > 0
+                ? "Survival setup complete: collected " + movedStacks + " useful stack(s). Starting the nearby build."
+                : "Survival setup complete: no additional supplies were needed or found. Starting the nearby build.");
+        beginRunning(mc);
+    }
+
+    static void skipStartupSetup() {
+        if (!startupSetupPending) {
+            say("No startup chest setup is pending.");
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        startupSetupPending = false;
+        startupSetupComplete = true;
+        say("Startup chest setup skipped.");
+        beginRunning(mc);
     }
 
     static void stop(String reason) {
+        if (startupSetupPending && !running) {
+            startupSetupPending = false;
+            status = "Setup cancelled: " + reason;
+            say(status);
+            return;
+        }
         if (!running) return;
         running = false;
         status = "Stopped: " + reason;
@@ -257,8 +329,76 @@ public final class Pilot {
     }
 
     static void say(String text) {
-        LocalPlayer p = Minecraft.getInstance().player;
-        if (p != null) p.sendSystemMessage(Component.literal("[BuildPilot] " + text));
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (player == null) return;
+        ChatFormatting color = messageColor(text);
+        Component message = Component.literal("[BuildPilot] ")
+                .withStyle(style -> style.withColor(ChatFormatting.GOLD).withBold(true))
+                .append(Component.literal(text).withStyle(style -> style.withColor(color)));
+        player.sendSystemMessage(message);
+    }
+
+    private static ChatFormatting messageColor(String text) {
+        String lower = text.toLowerCase(Locale.ROOT);
+        // Classify by warning/error intent, not merely by keywords such as "cave" or "hole";
+        // successful messages like "no nearby cave was detected" should not appear red.
+        if (lower.contains("warning") || lower.contains("could not") || lower.contains("failed")
+                || lower.contains("error") || lower.contains("stopped") || lower.contains("cancelled")
+                || lower.contains("no blocks")) return ChatFormatting.RED;
+        if (lower.contains("complete") || lower.contains("started") || lower.contains("restocked")
+                || lower.contains("enabled") || lower.contains("collected") || lower.startsWith("no nearby")) {
+            return ChatFormatting.GREEN;
+        }
+        return ChatFormatting.AQUA;
+    }
+
+    private static Component commandLink(String label, String command) {
+        return Component.literal("[" + label + "]")
+                .withStyle(style -> style.withColor(ChatFormatting.AQUA).withUnderlined(true)
+                        .withClickEvent(new ClickEvent.RunCommand(command))
+                        .withHoverEvent(new HoverEvent.ShowText(Component.literal("Click to run " + command))));
+    }
+
+    private static void sayWithLinks(String text, String[]... links) {
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (player == null) return;
+        Component message = Component.literal("[BuildPilot] ")
+                .withStyle(style -> style.withColor(ChatFormatting.GOLD).withBold(true))
+                .append(Component.literal(text).withStyle(ChatFormatting.WHITE));
+        for (String[] link : links) {
+            if (link != null && link.length >= 2) {
+                message = message.append(Component.literal(" ")).append(commandLink(link[0], link[1]));
+            }
+        }
+        player.sendSystemMessage(message);
+    }
+
+    static void showHelp() {
+        sayWithLinks("Quick actions:",
+                new String[]{"Start", "/buildpilot start"},
+                new String[]{"Stop", "/buildpilot stop"},
+                new String[]{"Settings", "/buildpilot gui"},
+                new String[]{"Status", "/buildpilot status"});
+        sayWithLinks("Survival first-start setup:",
+                new String[]{"Skip chest setup", "/buildpilot setup skip"},
+                new String[]{"Chest setup toggle", "/buildpilot setupchest true"});
+        sayWithLinks("Creative loadout:",
+                new String[]{"Enable", "/buildpilot creativeloadout true"},
+                new String[]{"Disable", "/buildpilot creativeloadout false"});
+    }
+
+    static void updateActionbar(Minecraft mc) {
+        if (mc == null || mc.player == null || mc.gui == null) return;
+        if (!running && !startupSetupPending && !ChestRestockController.isActive()) return;
+        long tick = mc.level == null ? System.currentTimeMillis() / 50L : mc.level.getGameTime();
+        if (status.equals(lastActionbarText) && tick - lastActionbarTick < 6) return;
+        ChatFormatting color = messageColor(status);
+        Component line = Component.literal("BuildPilot  ")
+                .withStyle(style -> style.withColor(ChatFormatting.GOLD).withBold(true))
+                .append(Component.literal(status).withStyle(color));
+        mc.gui.hud.setOverlayMessage(line, false);
+        lastActionbarText = status;
+        lastActionbarTick = tick;
     }
 
     private static void release() {
@@ -295,6 +435,21 @@ public final class Pilot {
     }
 
     static void tick(Minecraft mc) {
+        if (startupSetupPending) {
+            if (mc == null || mc.player == null || mc.level == null || mc.level != startupSetupWorld) {
+                startupSetupPending = false;
+                status = "Setup cancelled: world changed";
+            } else if (mc.player.hasInfiniteMaterials()) {
+                // If the player switches to Creative while the setup prompt is pending, skip
+                // Survival-only chest preparation and begin immediately.
+                startupSetupPending = false;
+                startupSetupComplete = true;
+                say("Creative mode detected. Skipping Survival chest preparation.");
+                beginRunning(mc);
+            } else if (!ChestRestockController.isActive()) {
+                status = "Setup: open a supply chest or use /buildpilot setup skip";
+            }
+        }
         if (!running) return;
         try {
             run(mc);
@@ -308,6 +463,13 @@ public final class Pilot {
         LocalPlayer player = mc.player;
         if (player == null || mc.level == null || mc.gameMode == null || mc.level != world) { stop("left the world"); return; }
         if (!player.isAlive()) { stop("you died"); return; }
+        if (CreativeInventoryController.isPreparing()) {
+            release();
+            CombatController.release(mc);
+            SurvivalController.release(mc);
+            try { BuildPrint.setPrinter(false); } catch (RuntimeException e) { System.err.println("[BuildPilot] " + e); }
+            return;
+        }
         SiteScanner.tick(mc);
         if (mc.gui.screen() != null) {
             release();
@@ -317,10 +479,16 @@ public final class Pilot {
             return;
         }
 
-        // Equipment checks are deliberately throttled to keep inventory work light on slower PCs.
-        CombatController.maintainEquipment(mc);
-        if (SurvivalController.tick(mc)) return;
-        if (CombatController.tick(mc)) return;
+        // Survival automation is bypassed in Creative: no food, health, armor, tool, or chest setup is needed.
+        if (!player.hasInfiniteMaterials()) {
+            // Equipment checks are deliberately throttled to keep inventory work light on slower PCs.
+            CombatController.maintainEquipment(mc);
+            if (SurvivalController.tick(mc)) return;
+            if (CombatController.tick(mc)) return;
+        } else {
+            SurvivalController.release(mc);
+            CombatController.release(mc);
+        }
         if (SiteScanner.isScanning()) {
             release();
             try { BuildPrint.setPrinter(false); } catch (RuntimeException e) { System.err.println("[BuildPilot] " + e); }
@@ -328,9 +496,11 @@ public final class Pilot {
             return;
         }
 
-        if (player.getFoodData().getFoodLevel() <= CONFIG.minFood) { stop("you are hungry (no suitable food available)"); return; }
-        if (player.getHealth() <= CONFIG.minHealth) { stop("low health (no golden apple available)"); return; }
-        if (CONFIG.breaking && startedWithTool && !hasTool(player)) { stop("no usable tools left"); return; }
+        if (!player.hasInfiniteMaterials()) {
+            if (player.getFoodData().getFoodLevel() <= CONFIG.minFood) { stop("you are hungry (no suitable food available)"); return; }
+            if (player.getHealth() <= CONFIG.minHealth) { stop("low health (no golden apple available)"); return; }
+            if (CONFIG.breaking && startedWithTool && !hasTool(player)) { stop("no usable tools left"); return; }
+        }
         if (CONFIG.build && !BuildPrint.allows("PRINTER")) { stop("this server turned the printer off"); return; }
         if (CONFIG.breaking && !BuildPrint.allows("EASY_DESTROY")) { stop("this server turned breaking off"); return; }
 
@@ -901,6 +1071,7 @@ public final class Pilot {
     }
 
     private static boolean equipTool(Minecraft mc, LocalPlayer player, BlockState state) {
+        if (player.hasInfiniteMaterials()) return true;
         List<ItemStack> items = player.getInventory().getNonEquipmentItems();
         int best = -1;
         float speed = 1f;
@@ -979,7 +1150,8 @@ public final class Pilot {
                 && ("EXTRA".equals(s) || "WRONG_BLOCK".equals(s) || wrongWay(mc, t.id(), p, s))
                 && safeToDig(mc, p);
         return CONFIG.build && "MISSING".equals(s)
-                && has(mc.player, itemFor(BuildPrint.expected(t.id(), p.getX(), p.getY(), p.getZ())));
+                && (mc.player.hasInfiniteMaterials()
+                    || has(mc.player, itemFor(BuildPrint.expected(t.id(), p.getX(), p.getY(), p.getZ()))));
     }
 
 }

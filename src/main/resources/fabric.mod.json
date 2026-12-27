@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "id": "buildpilot",
-  "version": "1.2.4",
+  "version": "1.2.9",
   "name": "BuildPilot",
-  "description": "Builds from BuildPrint schematics with smooth movement, underground site checks, survival assistance, and chest restocking.",
+  "description": "Creative-aware schematic building, survival chest preparation, smooth input, actionbar status, and underground-only cave warnings.",
   "environment": "client",
   "mixins": [
     {
